@@ -1,0 +1,355 @@
+# tests/test_api.tg - behaviour of the public API of tigr-sqlite that the differential scenarios do
+# not reach: statements and parameters, named parameters, error fields, transactions, pragma
+# helpers, backup, serialize, VACUUM INTO, read-only URI opens, persistence, closing.
+#
+#   daomai run tests/test_api.tg                     (Windows)
+#   tests/run_tests.ps1 -Linux                         (a Linux build, run in WSL)
+# Files are created in the current directory under the prefix `tigr_sqlite_t_`.
+import sqlite
+import fs
+
+FAILS: list[int] = [0, 0]
+
+def check(name: str, ok: bool) -> None:
+    FAILS[1] += 1
+    if not ok:
+        FAILS[0] += 1
+        print("FAIL " + name)
+
+def eq_int(name: str, got: int, want: int) -> None:
+    FAILS[1] += 1
+    if got != want:
+        FAILS[0] += 1
+        print("FAIL " + name + ": got " + str(got) + " want " + str(want))
+
+def eq_str(name: str, got: str, want: str) -> None:
+    FAILS[1] += 1
+    if got != want:
+        FAILS[0] += 1
+        print("FAIL " + name + ": got [" + got + "] want [" + want + "]")
+
+def no_params() -> list[sqlite.Value]:
+    p: list[sqlite.Value] = []
+    return p
+
+def expect_error(name: str, db: sqlite.Connection, sql: str, code: int, ext: int) -> None:
+    FAILS[1] += 1
+    try:
+        db.execute(sql, no_params())
+        FAILS[0] += 1
+        print("FAIL " + name + ": no error")
+    except sqlite.SqliteError as e:
+        if e.code != code or e.extended != ext:
+            FAILS[0] += 1
+            print("FAIL " + name + ": code " + str(e.code) + "/" + str(e.extended) + " want " + str(code) + "/" + str(ext))
+
+def test_basics() -> None:
+    db: sqlite.Connection = sqlite.open_memory()
+    check("version", sqlite.library_version_number() >= 3031000)
+    check("version text", sqlite.library_version().startswith("3."))
+    db.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, a INTEGER, b TEXT, c BLOB, d REAL)")
+    n: int = db.execute("INSERT INTO t(a, b, c, d) VALUES (?, ?, ?, ?)", [sqlite.integer(1), sqlite.text("x"), sqlite.blob_of([1, 2]), sqlite.real_bits(4611686018427387904)])
+    eq_int("changes", n, 1)
+    eq_int("last_insert_rowid", db.last_insert_rowid(), 1)
+    eq_int("total_changes", db.total_changes(), 1)
+    row: list[sqlite.Value] = db.query_row("SELECT a, b, c, d FROM t", no_params())
+    eq_int("row len", len(row), 4)
+    eq_int("int value", row[0].i, 1)
+    eq_str("text value", row[1].text, "x")
+    eq_int("blob value", len(row[2].blob), 2)
+    eq_int("real bits (2.0)", row[3].i, 4611686018427387904)
+    eq_int("kind real", row[3].kind, 2)
+    none: list[sqlite.Value] = db.query_row("SELECT a FROM t WHERE a = 99", no_params())
+    eq_int("no row", len(none), 0)
+    eq_int("scalar_int", db.scalar_int("SELECT count(*) FROM t", no_params(), -1), 1)
+    eq_int("scalar_int default", db.scalar_int("SELECT a FROM t WHERE a = 99", no_params(), -7), -7)
+    eq_str("scalar_text", db.scalar_text("SELECT b FROM t", no_params(), "none"), "x")
+    check("table_exists", db.table_exists("t"))
+    check("table_exists no", not db.table_exists("nope"))
+    check("column_exists", db.column_exists("t", "b"))
+    check("column_exists no", not db.column_exists("t", "zz"))
+    check("in_transaction false", not db.in_transaction())
+    db.close()
+    db.close()
+    check("close twice is fine", True)
+
+def test_statement() -> None:
+    db: sqlite.Connection = sqlite.open_memory()
+    db.execute_batch("CREATE TABLE t(a INTEGER, b TEXT)")
+    st: sqlite.Statement = db.prepare("INSERT INTO t VALUES (:a, @b)")
+    eq_int("parameter_count", st.parameter_count(), 2)
+    eq_int("parameter_index :a", st.parameter_index(":a"), 1)
+    eq_int("parameter_index @b", st.parameter_index("@b"), 2)
+    eq_str("parameter_name", st.parameter_name(2), "@b")
+    eq_int("parameter_index unknown", st.parameter_index(":zz"), 0)
+    check("not readonly", not st.is_readonly())
+    i: int = 0
+    while i < 5:
+        st.reset()
+        st.bind_named(":a", sqlite.integer(i))
+        st.bind_named("@b", sqlite.text("v" + str(i)))
+        st.step()
+        i += 1
+    st.finalize()
+    st.finalize()
+    q: sqlite.Statement = db.prepare("SELECT a, b FROM t WHERE a >= ? ORDER BY a")
+    check("select is readonly", q.is_readonly())
+    eq_int("column_count", q.column_count(), 2)
+    eq_str("column_name 0", q.column_name(0), "a")
+    eq_str("column_name 1", q.column_name(1), "b")
+    rows: sqlite.Rows = q.query([sqlite.integer(2)])
+    total: int = 0
+    last: str = ""
+    while rows.next():
+        total += rows.get_int(0)
+        last = rows.get_text(1)
+    eq_int("sum", total, 2 + 3 + 4)
+    eq_str("last", last, "v4")
+    rows = q.query([sqlite.integer(4)])
+    check("second query reuses the statement", rows.next())
+    eq_int("first of 4", rows.get_int(0), 4)
+    check("one row only", not rows.next())
+    try:
+        q.query([sqlite.integer(1), sqlite.integer(2)])
+        check("parameter count mismatch raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("mismatch code", e.code, 25)
+    try:
+        st2: sqlite.Statement = db.prepare("SELECT 1; SELECT 2")
+        check("multi statement prepare keeps the first", st2.column_count() == 1)
+        st2.finalize()
+    except sqlite.SqliteError as e:
+        check("multi statement prepare", False)
+    try:
+        db.prepare("   ")
+        check("empty sql raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("empty sql code", e.code, 21)
+    q.finalize()
+    db.close()
+
+def test_values() -> None:
+    db: sqlite.Connection = sqlite.open_memory()
+    db.execute_batch("CREATE TABLE v(x)")
+    mx: int = 9223372036854775807
+    mn: int = -mx - 1
+    vals: list[sqlite.Value] = [sqlite.integer(mx), sqlite.integer(mn), sqlite.integer(0), sqlite.integer(-1), sqlite.null(), sqlite.text(""), sqlite.text("héllo wörld ✓ 😀"), sqlite.blob_of([]), sqlite.blob_of([0, 255, 0]), sqlite.boolean(True), sqlite.real_bits(4591870180066957722)]
+    for v in vals:
+        db.execute("INSERT INTO v VALUES (?)", [v])
+    rows: list[list[sqlite.Value]] = db.query_all("SELECT x FROM v ORDER BY rowid", no_params())
+    eq_int("row count", len(rows), len(vals))
+    eq_int("max", rows[0][0].i, mx)
+    eq_int("min", rows[1][0].i, mn)
+    eq_int("zero", rows[2][0].i, 0)
+    eq_int("minus one", rows[3][0].i, -1)
+    check("null", rows[4][0].is_null())
+    eq_int("empty text kind", rows[5][0].kind, 3)
+    eq_str("empty text", rows[5][0].text, "")
+    eq_str("unicode text", rows[6][0].text, "héllo wörld ✓ 😀")
+    eq_int("empty blob kind", rows[7][0].kind, 4)
+    eq_int("empty blob len", len(rows[7][0].blob), 0)
+    eq_int("blob with NULs", len(rows[8][0].blob), 3)
+    eq_int("blob byte 1", int(rows[8][0].blob[1]), 255)
+    eq_int("boolean", rows[9][0].i, 1)
+    eq_int("real 0.1 bits", rows[10][0].i, 4591870180066957722)
+    # NUL inside TEXT survives both ways
+    nul: str = "a" + chr(0) + "b"
+    db.execute("INSERT INTO v VALUES (?)", [sqlite.text(nul)])
+    got: str = db.scalar_text("SELECT x FROM v ORDER BY rowid DESC LIMIT 1", no_params(), "")
+    eq_int("text with NUL length", len(got), 3)
+    eq_int("length() in SQL counts to the NUL", db.scalar_int("SELECT length(x) FROM v ORDER BY rowid DESC LIMIT 1", no_params(), -1), 1)
+    # a REAL that SQLite keeps as an integer comes back as the double
+    db.execute_batch("CREATE TABLE r(x REAL); INSERT INTO r VALUES (3), (1e300), (-2.5), (123456789012345678)")
+    rr: list[list[sqlite.Value]] = db.query_all("SELECT x FROM r ORDER BY rowid", no_params())
+    eq_int("3.0", rr[0][0].i, 4613937818241073152)
+    eq_int("1e300", rr[1][0].i, 9094988921128908188)
+    eq_int("-2.5", rr[2][0].i, -4610560118520545280)
+    eq_int("kind of 3 in a REAL column", rr[0][0].kind, 2)
+    eq_int("123456789012345678 as double", rr[3][0].i, 4862596447618666293)
+    # int64 -> REAL conversion through get_real_bits on an INTEGER column
+    st: sqlite.Statement = db.prepare("SELECT 9007199254740993, 5, -7, 9223372036854775807, 0")
+    check("row", st.step())
+    eq_int("2^53+1 rounds to even", st.get_real_bits(0), 4845873199050653696)
+    eq_int("5.0", st.get_real_bits(1), 4617315517961601024)
+    eq_int("-7.0", st.get_real_bits(2), -4603804719079489536)
+    eq_int("int64 max as double is 2^63", st.get_real_bits(3), 4890909195324358656)
+    eq_int("0.0", st.get_real_bits(4), 0)
+    st.finalize()
+    db.close()
+
+def test_errors() -> None:
+    db: sqlite.Connection = sqlite.open_memory()
+    expect_error("syntax", db, "SELEC", 1, 1)
+    expect_error("no table", db, "SELECT * FROM nope", 1, 1)
+    db.execute_batch("CREATE TABLE u(a UNIQUE NOT NULL, b CHECK (b > 0), c INTEGER PRIMARY KEY)")
+    db.execute("INSERT INTO u VALUES (1, 1, 1)", no_params())
+    expect_error("unique", db, "INSERT INTO u VALUES (1, 1, 2)", 19, 2067)
+    expect_error("not null", db, "INSERT INTO u VALUES (NULL, 1, 3)", 19, 1299)
+    expect_error("check", db, "INSERT INTO u VALUES (2, 0, 3)", 19, 275)
+    expect_error("primary key", db, "INSERT INTO u VALUES (5, 1, 1)", 19, 1555)
+    try:
+        db.execute("INSERT INTO u VALUES (1, 1, 9)", no_params())
+    except sqlite.SqliteError as e:
+        eq_str("message", e.message, "UNIQUE constraint failed: u.a")
+        eq_str("sql kept", e.sql, "INSERT INTO u VALUES (1, 1, 9)")
+        eq_str("extended name", sqlite.error_name(e.extended), "SQLITE_CONSTRAINT_UNIQUE")
+        eq_str("primary name", sqlite.error_name(e.code), "SQLITE_CONSTRAINT")
+        check("describe mentions the code", e.describe().find("2067") >= 0)
+    eq_str("name of 5", sqlite.error_name(5), "SQLITE_BUSY")
+    eq_str("name of 101", sqlite.error_name(101), "SQLITE_DONE")
+    # a failed batch statement leaves the earlier ones applied
+    try:
+        db.execute_batch("INSERT INTO u VALUES (10, 1, 10); INSERT INTO u VALUES (10, 1, 11); INSERT INTO u VALUES (11, 1, 12)")
+        check("batch raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("batch error code", e.extended, 2067)
+    eq_int("rows after failed batch", db.scalar_int("SELECT count(*) FROM u", no_params(), -1), 2)
+    # a step error resets the statement so it can run again
+    st: sqlite.Statement = db.prepare("SELECT abs(x) FROM (SELECT 1 AS x UNION ALL SELECT -9223372036854775807 - 1)")
+    check("first row", st.step())
+    try:
+        st.step()
+        check("second step raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("overflow code", e.code, 1)
+    check("statement usable again", st.step())
+    st.finalize()
+    # open failures
+    try:
+        sqlite.open("tigr_sqlite_t_no_such_dir/x.db")
+        check("open in a missing directory raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("cantopen", e.code, 14)
+    db.close()
+
+def test_transactions() -> None:
+    db: sqlite.Connection = sqlite.open_memory()
+    db.execute_batch("CREATE TABLE t(v INTEGER)")
+    db.begin()
+    check("in transaction", db.in_transaction())
+    db.execute("INSERT INTO t VALUES (1)", no_params())
+    db.rollback()
+    check("rolled back", not db.in_transaction())
+    eq_int("nothing after rollback", db.scalar_int("SELECT count(*) FROM t", no_params(), -1), 0)
+    db.begin_immediate()
+    db.execute("INSERT INTO t VALUES (2)", no_params())
+    db.savepoint("sp one")
+    db.execute("INSERT INTO t VALUES (3)", no_params())
+    db.rollback_to("sp one")
+    db.execute("INSERT INTO t VALUES (4)", no_params())
+    db.release("sp one")
+    db.commit()
+    eq_int("committed", db.scalar_int("SELECT sum(v) FROM t", no_params(), -1), 6)
+    try:
+        db.commit()
+        check("commit without begin raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("commit error", e.code, 1)
+    db.begin_exclusive()
+    db.rollback()
+    db.close()
+
+def test_pragma() -> None:
+    db: sqlite.Connection = sqlite.open_memory()
+    rows: list[list[sqlite.Value]] = db.pragma_get("page_size")
+    eq_int("page_size", rows[0][0].i, 4096)
+    db.pragma_set("user_version", "42")
+    eq_int("user_version", db.pragma_get("user_version")[0][0].i, 42)
+    db.pragma_set("foreign_keys", "ON")
+    eq_int("foreign_keys", db.pragma_get("foreign_keys")[0][0].i, 1)
+    eq_str("journal_mode memory", db.pragma_get("journal_mode")[0][0].text, "memory")
+    try:
+        db.pragma_get("user_version; DROP TABLE t")
+        check("pragma name with SQL raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("pragma name code", e.code, 21)
+    try:
+        db.pragma_set("user_version", "1; DROP TABLE t")
+        check("pragma value with SQL raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("pragma value code", e.code, 21)
+    db.pragma_set("application_id", "'123'")
+    eq_int("quoted value", db.pragma_get("application_id")[0][0].i, 123)
+    eq_str("quote_ident", sqlite.quote_ident("a\"b"), "\"a\"\"b\"")
+    eq_str("quote_literal", sqlite.quote_literal("it's"), "'it''s'")
+    db.close()
+
+def test_files() -> None:
+    p: str = "tigr_sqlite_t_main.db"
+    db: sqlite.Connection = sqlite.open(p)
+    eq_str("wal on", db.pragma_set("journal_mode", "WAL")[0][0].text, "wal")
+    db.pragma_set("synchronous", "NORMAL")
+    db.busy_timeout(5000)
+    db.execute_batch("CREATE TABLE kv(k TEXT PRIMARY KEY, v BLOB)")
+    db.begin()
+    i: int = 0
+    while i < 200:
+        db.execute("INSERT INTO kv VALUES (?, ?)", [sqlite.text("key" + str(i)), sqlite.blob_of([i % 256, 7])])
+        i += 1
+    db.commit()
+    db.wal_checkpoint(3)
+    # a second, read-only connection through a URI sees the committed rows
+    ro: sqlite.Connection = sqlite.open_readonly("file:" + p + "?mode=ro")
+    eq_int("read-only sees rows", ro.scalar_int("SELECT count(*) FROM kv", no_params(), -1), 200)
+    expect_error("read-only write", ro, "INSERT INTO kv VALUES ('z', x'00')", 8, 8)
+    ro.close()
+    # backup, VACUUM INTO, serialize
+    db.backup_to("tigr_sqlite_t_backup.db")
+    db.vacuum_into("tigr_sqlite_t_vac.db")
+    img: list[u8] = db.serialize()
+    check("serialize header", len(img) > 100 and int(img[0]) == 83 and int(img[1]) == 81)
+    check("serialize size is a page multiple", len(img) % 4096 == 0)
+    db.close()
+    for name in ["tigr_sqlite_t_backup.db", "tigr_sqlite_t_vac.db", p]:
+        d2: sqlite.Connection = sqlite.open(name)
+        eq_int("reopen count " + name, d2.scalar_int("SELECT count(*) FROM kv", no_params(), -1), 200)
+        eq_int("reopen blob " + name, len(d2.query_row("SELECT v FROM kv WHERE k = ?", [sqlite.text("key199")])[0].blob), 2)
+        d2.close()
+    # VACUUM INTO refuses to run inside a transaction
+    d3: sqlite.Connection = sqlite.open(p)
+    d3.begin()
+    try:
+        d3.vacuum_into("tigr_sqlite_t_vac2.db")
+        check("vacuum into inside a transaction raises", False)
+    except sqlite.SqliteError as e:
+        eq_int("vacuum into in transaction", e.code, 1)
+    d3.rollback()
+    d3.close()
+
+def test_busy() -> None:
+    p: str = "tigr_sqlite_t_busy.db"
+    a: sqlite.Connection = sqlite.open(p)
+    b: sqlite.Connection = sqlite.open(p)
+    a.busy_timeout(0)
+    b.busy_timeout(0)
+    a.execute_batch("CREATE TABLE t(v)")
+    a.begin_immediate()
+    try:
+        b.begin_immediate()
+        check("second writer is refused", False)
+    except sqlite.SqliteError as e:
+        eq_int("busy code", e.code, 5)
+        eq_str("busy name", sqlite.error_name(e.extended), "SQLITE_BUSY")
+    a.rollback()
+    b.begin_immediate()
+    b.rollback()
+    a.close()
+    b.close()
+
+def main() -> None:
+    print("tigr-sqlite " + sqlite.system_layer() + " SQLite " + sqlite.library_version())
+    test_basics()
+    test_statement()
+    test_values()
+    test_errors()
+    test_transactions()
+    test_pragma()
+    test_files()
+    test_busy()
+    print(str(FAILS[1] - FAILS[0]) + " of " + str(FAILS[1]) + " checks passed")
+    if FAILS[0] > 0:
+        print("FAILED")
+    else:
+        print("PASS")
+
+main()
