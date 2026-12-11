@@ -1,0 +1,79 @@
+Upstream notices for tigr-sqlite
+================================
+
+tigr-sqlite is a binding: it contains no SQLite source code. At run time a program that imports it
+calls an SQLite library that is already on the machine (winsqlite3.dll on Windows, libsqlite3.so.0 on
+Linux) or one that the program ships (sqlite3.dll, libsqlite3.so.0).
+
+SQLite (https://www.sqlite.org/) is in the public domain. The notice at the top of every source file of
+the SQLite amalgamation (sqlite3.c, version 3.55.0, read from the official sqlite-autoconf-3550000
+archive) reads:
+
+    The author disclaims copyright to this source code.  In place of
+    a legal notice, here is a blessing:
+
+       May you do good and not evil.
+       May you find forgiveness for yourself and forgive others.
+       May you share freely, never taking more than you give.
+
+Projects whose design this module follows, and which its tests run as the reference. No code of
+either is copied or translated into the module; they are dependencies of the test programs under
+tests/diff and tests/bench only (the Rust and Go programs there), kept for their licences below.
+
+rusqlite 0.44.0 (https://github.com/rusqlite/rusqlite), MIT. LICENSE of the crate, as read from the
+crate source:
+
+    Copyright (c) 2014 The rusqlite developers
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+modernc.org/sqlite v1.64.0 (https://gitlab.com/cznic/sqlite), BSD-3-Clause. LICENSE of the module, as
+read from the module source:
+
+    Copyright (c) 2017 The Sqlite Authors. All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this
+    list of conditions and the following disclaimer.
+
+    2. Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+
+    3. Neither the name of the copyright holder nor the names of its contributors
+    may be used to endorse or promote products derived from this software without
+    specific prior written permission.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+    ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+    FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+    DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+    SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+    CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The statements in tests/diff/router_store.txt are SQL text recorded from the store package of
+daomai-router-minios while its own test suite ran (the SQL of its schema, migrations and queries).
+The recorded file contains only that SQL and test data of the router's own tests; the router
+repository (GNU GPL v2) is read, not copied.

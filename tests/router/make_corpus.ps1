@@ -1,4 +1,4 @@
-# Rebuilds tests/diff/router_store.txt: the SQL that the real store of daomai-router-minios sends to
+﻿# Rebuilds tests/diff/router_store.txt: the SQL that the real store of daomai-router-minios sends to
 # SQLite while its own test suite runs (schema creation, every migration including the upgrade paths
 # from older databases, and the CRUD statements), recorded in the scenario protocol of tests/diff.
 #

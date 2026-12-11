@@ -60,6 +60,7 @@ SQLITE_OPEN_EXRESCODE: int = 33554432
 # program has one thread)
 OPEN_DEFAULT: int = 6 + 64 + 32768
 
+# An SQLite failure: code is the primary result code, extended the extended one (see error_name), message the text of sqlite3_errmsg, sql the statement that failed.
 class SqliteError(Exception):
     def __init__(self, message: str, code: int, extended: int, sql: str):
         super().__init__(message)
@@ -68,10 +69,12 @@ class SqliteError(Exception):
         self.extended: int = extended
         self.sql: str = sql
 
+    # One line: "sqlite error <extended name> (<extended code>): <message>".
     def describe(self) -> str:
         s: str = "sqlite error " + error_name(self.extended) + " (" + str(self.extended) + "): " + self.message
         return s
 
+# Symbolic name of a result code (primary or extended), for example 2067 -> "SQLITE_CONSTRAINT_UNIQUE".
 def error_name(code: int) -> str:
     base: int = code & 255
     ext: int = code >> 8
@@ -216,7 +219,7 @@ def _real_value() -> int:
 # bind the double with bit pattern `bits` (the path of sqlite3_bind_double: NaN becomes NULL)
 def _bind_real(st: int, i: int, bits: int) -> int:
     if _RS[1] == 2:
-        return 21
+        raise SqliteError("REAL values cannot be bound: the value layout of this SQLite build is not the one tigr-sqlite expects", 21, 21, "")
     v: int = _real_value()
     mem.write_i64(v, bits)
     return int(s_bind_value(st, i32(i), v))
@@ -224,16 +227,20 @@ def _bind_real(st: int, i: int, bits: int) -> int:
 # bit pattern of the REAL in column i of the current row (type FLOAT; an integral REAL that SQLite
 # keeps as an integer is converted)
 def _column_real(st: int, i: int) -> int:
+    if _RS[1] == 2:
+        raise SqliteError("REAL values cannot be read: the value layout of this SQLite build is not the one tigr-sqlite expects", 21, 21, "")
     q: int = s_column_value(st, i32(i))
     flags: int = mem.read_u16(q + _RS[2])
     if (flags & 8) != 0:
         return mem.read_i64(q)
     return int_to_real_bits(s_column_int64(st, i32(i)))
 
+# True when the REAL path works on the library that is loaded (see the REAL section above); runs once.
 def real_selftest() -> bool:
     if _RS[1] != 0:
         return _RS[1] == 1
     _RS[1] = 1
+    bad: bool = False
     out: int = sys_alloc(16)
     path: int = _cstr(":memory:")
     s_open_v2(path, out, i32(6), 0)
@@ -260,20 +267,24 @@ def real_selftest() -> bool:
     elif (mem.read_u16(q + 8) & 8) != 0:
         _RS[2] = 8
     else:
-        _RS[1] = 2
+        bad = True
     if _column_real(st, 0) != 4591870180066957722:
-        _RS[1] = 2
+        bad = True
     s_step(st)
     if _column_real(st, 0) != 4613937818241073152:
-        _RS[1] = 2
+        bad = True
     s_finalize(st)
     s_close_v2(db)
     sys_free(sql)
     sys_free(path)
     sys_free(out)
+    if bad:
+        _RS[1] = 2
     return _RS[1] == 1
+
 # ---- Value ------------------------------------------------------------------------------
 
+# A value that can be bound or was read: kind (SQLITE_INTEGER ... SQLITE_NULL), i (the integer, or the IEEE-754 bits of a REAL), text, blob. Build with null, integer, real_bits, real, text, blob, blob_of, boolean.
 class Value:
     def __init__(self, kind: int, i: int, text: str, blob: list[u8]):
         self.kind: int = kind
@@ -281,13 +292,16 @@ class Value:
         self.text: str = text
         self.blob: list[u8] = blob
 
+    # True for the NULL value.
     def is_null(self) -> bool:
         return self.kind == 5
 
+# The NULL value.
 def null() -> Value:
     b: list[u8] = []
     return Value(5, 0, "", b)
 
+# An INTEGER value (the full signed 64-bit range).
 def integer(v: int) -> Value:
     b: list[u8] = []
     return Value(1, v, "", b)
@@ -297,10 +311,12 @@ def real_bits(bits: int) -> Value:
     b: list[u8] = []
     return Value(2, bits, "", b)
 
+# A TEXT value (UTF-8; a NUL inside the text is kept).
 def text(s: str) -> Value:
     b: list[u8] = []
     return Value(3, 0, s, b)
 
+# A BLOB value.
 def blob(data: list[u8]) -> Value:
     return Value(4, 0, "", data)
 
@@ -311,6 +327,7 @@ def blob_of(items: list[int]) -> Value:
         b.append(u8(x))
     return Value(4, 0, "", b)
 
+# INTEGER 1 or 0.
 def boolean(v: bool) -> Value:
     b: list[u8] = []
     if v:
@@ -333,6 +350,7 @@ def value_float(v: Value) -> float:
     sys_free(c)
     return f
 
+# "INTEGER", "REAL", "TEXT", "BLOB" or "NULL" for a kind number.
 def value_kind_name(kind: int) -> str:
     if kind == 1:
         return "INTEGER"
@@ -359,6 +377,7 @@ def _error_from_code(rc: int, sql: str) -> SqliteError:
 
 # ---- Statement and Rows ------------------------------------------------------------------
 
+# A prepared statement. Created by Connection.prepare; call finalize when done. bind or bind_all, then step (or execute / query).
 class Statement:
     def __init__(self, db: int, st: int, sql: str):
         self.db: int = db
@@ -366,12 +385,15 @@ class Statement:
         self.sql: str = sql
         self.live: bool = True
 
+    # Number of result columns (0 for a statement that returns no rows).
     def column_count(self) -> int:
         return int(s_column_count(self.st))
 
+    # Name of result column i (from 0).
     def column_name(self, i: int) -> str:
         return _read_cstr(s_column_name(self.st, i32(i)))
 
+    # All result column names.
     def column_names(self) -> list[str]:
         out: list[str] = []
         n: int = int(s_column_count(self.st))
@@ -381,18 +403,22 @@ class Statement:
             i += 1
         return out
 
+    # Number of parameters (the largest index).
     def parameter_count(self) -> int:
         return int(s_bind_parameter_count(self.st))
 
+    # Index of a named parameter such as ":a", "@a" or "$a" (the name includes the prefix); 0 when there is none.
     def parameter_index(self, name: str) -> int:
         p: int = _cstr(name)
         r: int = int(s_bind_parameter_index(self.st, p))
         sys_free(p)
         return r
 
+    # Name of parameter i (from 1), "" for a positional "?".
     def parameter_name(self, i: int) -> str:
         return _read_cstr(s_bind_parameter_name(self.st, i32(i)))
 
+    # True when the statement does not write to the database.
     def is_readonly(self) -> bool:
         return int(s_stmt_readonly(self.st)) != 0
 
@@ -400,6 +426,7 @@ class Statement:
         if rc != 0:
             raise _error_from(self.db, rc, self.sql)
 
+    # Bind parameter index (from 1) to v. SQLite copies the data.
     def bind(self, index: int, v: Value) -> None:
         rc: int = 0
         if v.kind == 1:
@@ -423,6 +450,7 @@ class Statement:
             rc = int(s_bind_null(self.st, i32(index)))
         self._check(rc)
 
+    # Bind the parameter called name (with its prefix); raises SQLITE_RANGE when there is none.
     def bind_named(self, name: str, v: Value) -> None:
         i: int = self.parameter_index(name)
         if i == 0:
@@ -441,6 +469,7 @@ class Statement:
             self.bind(i + 1, params[i])
             i += 1
 
+    # Reset the statement so it can run again (parameters stay bound).
     def reset(self) -> None:
         s_reset(self.st)
 
@@ -463,10 +492,12 @@ class Statement:
         s_reset(self.st)
         return int(s_changes(self.db))
 
+    # Reset, bind params (their count must match) and return a Rows cursor.
     def query(self, params: list[Value]) -> Rows:
         self.bind_all(params)
         return Rows(self)
 
+    # Release the statement; safe to call twice.
     def finalize(self) -> None:
         if self.live:
             self.live = False
@@ -476,12 +507,15 @@ class Statement:
     def column_type(self, i: int) -> int:
         return int(s_column_type(self.st, i32(i)))
 
+    # True when column i of the current row is NULL.
     def is_null(self, i: int) -> bool:
         return int(s_column_type(self.st, i32(i))) == 5
 
+    # Column i of the current row as an integer (SQLite converts like sqlite3_column_int64).
     def get_int(self, i: int) -> int:
         return s_column_int64(self.st, i32(i))
 
+    # Column i as text. A TEXT that is not valid UTF-8 comes back with U+FFFD in place of bad bytes: use get_blob for the exact bytes.
     def get_text(self, i: int) -> str:
         p: int = s_column_text(self.st, i32(i))
         n: int = int(s_column_bytes(self.st, i32(i)))
@@ -489,6 +523,7 @@ class Statement:
             return ""
         return text_of_bytes(_get_bytes(p, n))
 
+    # Column i as bytes (the stored bytes of a BLOB, or of a TEXT).
     def get_blob(self, i: int) -> list[u8]:
         p: int = s_column_blob(self.st, i32(i))
         n: int = int(s_column_bytes(self.st, i32(i)))
@@ -503,9 +538,11 @@ class Statement:
             return _column_real(self.st, i)
         return int_to_real_bits(s_column_int64(self.st, i32(i)))
 
+    # Column i as a float. Programs built for Linux cannot use float (compiler gap): use get_real_bits.
     def get_real(self, i: int) -> float:
         return value_float(real_bits(self.get_real_bits(i)))
 
+    # Column i as a Value of the same kind as the column.
     def get_value(self, i: int) -> Value:
         t: int = int(s_column_type(self.st, i32(i)))
         if t == 1:
@@ -518,6 +555,7 @@ class Statement:
             return blob(self.get_blob(i))
         return null()
 
+    # The whole current row as Values.
     def get_row(self) -> list[Value]:
         out: list[Value] = []
         n: int = int(s_column_count(self.st))
@@ -527,6 +565,7 @@ class Statement:
             i += 1
         return out
 
+# A cursor over the rows of a Statement.query. next() advances; the get_* methods read the current row.
 class Rows:
     def __init__(self, stmt: Statement):
         self.stmt: Statement = stmt
@@ -538,50 +577,64 @@ class Rows:
         s_reset(self.stmt.st)
         return False
 
+    # Stop early: resets the statement so it can be queried again.
     def close(self) -> None:
         s_reset(self.stmt.st)
 
+    # See Statement.get_int.
     def get_int(self, i: int) -> int:
         return self.stmt.get_int(i)
 
+    # See Statement.get_text.
     def get_text(self, i: int) -> str:
         return self.stmt.get_text(i)
 
+    # See Statement.get_blob.
     def get_blob(self, i: int) -> list[u8]:
         return self.stmt.get_blob(i)
 
+    # See Statement.get_real_bits.
     def get_real_bits(self, i: int) -> int:
         return self.stmt.get_real_bits(i)
 
+    # See Statement.get_real.
     def get_real(self, i: int) -> float:
         return self.stmt.get_real(i)
 
+    # See Statement.get_value.
     def get_value(self, i: int) -> Value:
         return self.stmt.get_value(i)
 
+    # See Statement.get_row.
     def get_row(self) -> list[Value]:
         return self.stmt.get_row()
 
+    # See Statement.is_null.
     def is_null(self, i: int) -> bool:
         return self.stmt.is_null(i)
 
+    # See Statement.column_type.
     def column_type(self, i: int) -> int:
         return self.stmt.column_type(i)
 
+    # See Statement.column_count.
     def column_count(self) -> int:
         return self.stmt.column_count()
 
+    # See Statement.column_name.
     def column_name(self, i: int) -> str:
         return self.stmt.column_name(i)
 
 # ---- Connection --------------------------------------------------------------------------
 
+# An open database. Created by open, open_memory, open_readonly or open_with.
 class Connection:
     def __init__(self, db: int, path: str):
         self.db: int = db
         self.path: str = path
         self.open: bool = True
 
+    # Close the connection (sqlite3_close_v2); safe to call twice.
     def close(self) -> None:
         if self.open:
             self.open = False
@@ -591,6 +644,7 @@ class Connection:
         if rc != 0:
             raise _error_from(self.db, rc, sql)
 
+    # Compile one statement (text after the first statement is ignored). Raises SqliteError for a syntax error or an empty text.
     def prepare(self, sql: str) -> Statement:
         p: int = _cstr(sql)
         out: int = sys_alloc(16)
@@ -677,57 +731,73 @@ class Connection:
             raise e
         return row
 
+    # First column of the first row as an integer, or default when there is no row or the value is not an INTEGER.
     def scalar_int(self, sql: str, params: list[Value], default: int) -> int:
         row: list[Value] = self.query_row(sql, params)
         if len(row) == 0 or row[0].kind != 1:
             return default
         return row[0].i
 
+    # First column of the first row as text, or default when there is no row or the value is not TEXT.
     def scalar_text(self, sql: str, params: list[Value], default: str) -> str:
         row: list[Value] = self.query_row(sql, params)
         if len(row) == 0 or row[0].kind != 3:
             return default
         return row[0].text
 
+    # Rowid of the last successful INSERT on this connection.
     def last_insert_rowid(self) -> int:
         return s_last_insert_rowid(self.db)
 
+    # Rows changed by the most recent INSERT, UPDATE or DELETE.
     def changes(self) -> int:
         return int(s_changes(self.db))
 
+    # Rows changed since the connection was opened.
     def total_changes(self) -> int:
         return int(s_total_changes(self.db))
 
+    # True between BEGIN and COMMIT or ROLLBACK (autocommit is off).
     def in_transaction(self) -> bool:
         return int(s_get_autocommit(self.db)) == 0
 
+    # Wait up to ms milliseconds for a lock held by another connection before SQLITE_BUSY; 0 turns waiting off.
     def busy_timeout(self, ms: int) -> None:
         self._check(int(s_busy_timeout(self.db, i32(ms))), "")
 
+    # Ask a running statement to stop (it fails with SQLITE_INTERRUPT).
     def interrupt(self) -> None:
         s_interrupt(self.db)
 
+    # BEGIN (deferred).
     def begin(self) -> None:
         self.execute_batch("BEGIN")
 
+    # BEGIN IMMEDIATE: take the write lock now.
     def begin_immediate(self) -> None:
         self.execute_batch("BEGIN IMMEDIATE")
 
+    # BEGIN EXCLUSIVE.
     def begin_exclusive(self) -> None:
         self.execute_batch("BEGIN EXCLUSIVE")
 
+    # COMMIT.
     def commit(self) -> None:
         self.execute_batch("COMMIT")
 
+    # ROLLBACK.
     def rollback(self) -> None:
         self.execute_batch("ROLLBACK")
 
+    # SAVEPOINT name (the name is quoted as an identifier).
     def savepoint(self, name: str) -> None:
         self.execute_batch("SAVEPOINT " + quote_ident(name))
 
+    # RELEASE name.
     def release(self, name: str) -> None:
         self.execute_batch("RELEASE " + quote_ident(name))
 
+    # ROLLBACK TO name.
     def rollback_to(self, name: str) -> None:
         self.execute_batch("ROLLBACK TO " + quote_ident(name))
 
@@ -744,9 +814,11 @@ class Connection:
         empty: list[Value] = []
         return self.query_all("PRAGMA " + name + " = " + value, empty)
 
+    # True when a table or view called name exists in the main schema.
     def table_exists(self, name: str) -> bool:
         return self.scalar_int("SELECT count(*) FROM sqlite_master WHERE type IN ('table','view') AND name = ?", [text(name)], 0) > 0
 
+    # True when the table has a column called column.
     def column_exists(self, table: str, column: str) -> bool:
         rows: list[list[Value]] = self.query_all("PRAGMA table_info(" + quote_ident(table) + ")", [])
         for r in rows:
@@ -804,9 +876,11 @@ def _backup(src: Connection, dst: Connection) -> int:
 
 # ---- quoting -----------------------------------------------------------------------------
 
+# name as an SQL identifier in double quotes ("" for a quote).
 def quote_ident(name: str) -> str:
     return "\"" + name.replace("\"", "\"\"") + "\""
 
+# s as an SQL string literal in single quotes (quote doubled), for statements that take no parameter such as VACUUM INTO.
 def quote_literal(s: str) -> str:
     return "'" + s.replace("'", "''") + "'"
 
@@ -832,6 +906,7 @@ def _check_pragma_value(value: str) -> None:
 
 # ---- opening -----------------------------------------------------------------------------
 
+# Open path with sqlite3_open_v2 flags (SQLITE_OPEN_*). Extended result codes are on.
 def open_with(path: str, flags: int) -> Connection:
     real_selftest()
     p: int = _cstr(path)
@@ -851,24 +926,31 @@ def open_with(path: str, flags: int) -> Connection:
     s_extended_result_codes(db, i32(1))
     return Connection(db, path)
 
+# Open (create if missing) a read-write database; "file:" URIs are accepted; ":memory:" is a private in-memory database.
 def open(path: str) -> Connection:
     return open_with(path, OPEN_DEFAULT)
 
+# A new private in-memory database.
 def open_memory() -> Connection:
     return open_with(":memory:", OPEN_DEFAULT)
 
+# Open an existing database read-only.
 def open_readonly(path: str) -> Connection:
     return open_with(path, 1 + 64 + 32768)
 
+# Version text of the loaded SQLite, for example "3.46.1".
 def library_version() -> str:
     return _read_cstr(s_libversion())
 
+# Version number of the loaded SQLite, for example 3046001.
 def library_version_number() -> int:
     return int(s_libversion_number())
 
+# Source id of the loaded SQLite build.
 def source_id() -> str:
     return _read_cstr(s_sourceid())
 
+# Which library the program is bound to, for example "linux libsqlite3.so.0".
 def system_layer() -> str:
     return SYS_NAME
 

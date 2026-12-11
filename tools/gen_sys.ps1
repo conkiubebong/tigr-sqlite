@@ -1,4 +1,4 @@
-# Generates the extern declaration files of the system layer from one function table:
+﻿# Generates the extern declaration files of the system layer from one function table:
 #   sqlite/_sys_linux.tg   libsqlite3.so.0
 #   sqlite/_sys_win.tg     winsqlite3.dll (system copy)
 #   sqlite/_sys_windll.tg  sqlite3.dll (official build next to the program)
