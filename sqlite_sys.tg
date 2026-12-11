@@ -1,9 +1,0 @@
-# sqlite_sys - the system layer sqlite is built on. This file is the DEFAULT selection: Windows x64,
-# winsqlite3.dll. A program that targets Linux puts a file with this name next to the program (local
-# source files win over installed modules):
-#
-#     # sqlite_sys.tg (Linux)
-#     from sqlite._sys_linux import *
-#
-# Official sqlite3.dll next to the program on Windows:  from sqlite._sys_windll import *
-from sqlite._sys_win import *

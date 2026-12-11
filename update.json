@@ -4,8 +4,7 @@
   "latest": "",
   "versions": {},
   "imports": [
-    "sqlite",
-    "sqlite_sys"
+    "sqlite"
   ],
   "verified_targets": []
 }
