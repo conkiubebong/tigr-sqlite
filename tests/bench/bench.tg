@@ -1,0 +1,80 @@
+# tests/bench/bench.tg - throughput of tigr-sqlite: bulk inserts in one transaction, point selects by
+# rowid and by an indexed text key, autocommit inserts (WAL, synchronous NORMAL), a full scan.
+# The Rust (rusqlite) and Go (modernc.org/sqlite) programs next to it run the same operations.
+#
+#   daomai run tests/bench/bench.tg                      (a build is faster: daomai build)
+# Prints one line per phase: "<phase> <operations> <microseconds> <checksum>". The checksum is the
+# same in all three languages.
+import sqlite
+
+def no_params() -> list[sqlite.Value]:
+    p: list[sqlite.Value] = []
+    return p
+
+def report(phase: str, ops: int, t0: int, sum: int) -> None:
+    print(phase + " " + str(ops) + " " + str(sqlite.monotonic_us() - t0) + " " + str(sum))
+
+def main() -> None:
+    n: int = 100000
+    db: sqlite.Connection = sqlite.open("tigr_sqlite_bench.db")
+    db.pragma_set("journal_mode", "WAL")
+    db.pragma_set("synchronous", "NORMAL")
+    db.execute_batch("CREATE TABLE kv(id INTEGER PRIMARY KEY, k TEXT NOT NULL, n INTEGER NOT NULL, d TEXT); CREATE UNIQUE INDEX kv_k ON kv(k)")
+
+    ins: sqlite.Statement = db.prepare("INSERT INTO kv(k, n, d) VALUES (?, ?, ?)")
+    t0: int = sqlite.monotonic_us()
+    db.begin()
+    i: int = 1
+    while i <= n:
+        ins.execute([sqlite.text("key-" + str(i)), sqlite.integer(i * 7), sqlite.text("value-" + str(i))])
+        i += 1
+    db.commit()
+    report("insert_in_transaction", n, t0, db.scalar_int("SELECT sum(n) FROM kv", no_params(), -1))
+
+    by_id: sqlite.Statement = db.prepare("SELECT k, n, d FROM kv WHERE id = ?")
+    sum: int = 0
+    t0 = sqlite.monotonic_us()
+    i = 0
+    while i < n:
+        rows: sqlite.Rows = by_id.query([sqlite.integer(1 + (i * 7919) % n)])
+        if rows.next():
+            sum += rows.get_int(1) + len(rows.get_text(0)) + len(rows.get_text(2))
+            rows.close()
+        i += 1
+    report("select_by_rowid", n, t0, sum)
+
+    by_key: sqlite.Statement = db.prepare("SELECT n FROM kv WHERE k = ?")
+    sum = 0
+    t0 = sqlite.monotonic_us()
+    i = 0
+    while i < n // 2:
+        rows2: sqlite.Rows = by_key.query([sqlite.text("key-" + str(1 + (i * 7919) % n))])
+        if rows2.next():
+            sum += rows2.get_int(0)
+            rows2.close()
+        i += 1
+    report("select_by_key", n // 2, t0, sum)
+
+    t0 = sqlite.monotonic_us()
+    i = 1
+    while i <= 5000:
+        ins.execute([sqlite.text("auto-" + str(i)), sqlite.integer(i), sqlite.text("v")])
+        i += 1
+    report("insert_autocommit", 5000, t0, db.scalar_int("SELECT sum(n) FROM kv WHERE k LIKE 'auto-%'", no_params(), -1))
+
+    scan: sqlite.Statement = db.prepare("SELECT id, k, n, d FROM kv")
+    sum = 0
+    t0 = sqlite.monotonic_us()
+    rows3: sqlite.Rows = scan.query(no_params())
+    count: int = 0
+    while rows3.next():
+        sum += rows3.get_int(0) + rows3.get_int(2) + len(rows3.get_text(1)) + len(rows3.get_text(3))
+        count += 1
+    report("scan", count, t0, sum)
+    ins.finalize()
+    by_id.finalize()
+    by_key.finalize()
+    scan.finalize()
+    db.close()
+
+main()

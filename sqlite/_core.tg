@@ -4,7 +4,7 @@
 # constants. A REAL is held as the bit pattern of its IEEE-754 double (`real_bits`); `real(f)` and
 # `get_real(i)` convert at the edge and are for programs that may use `float` (Windows).
 import mem
-from sqlite_sys import s_backup_finish, s_backup_init, s_backup_pagecount, s_backup_step, s_bind_blob, s_bind_int64, s_bind_null, s_bind_parameter_count, s_bind_parameter_index, s_bind_parameter_name, s_bind_text, s_busy_timeout, s_changes, s_clear_bindings, s_close_v2, s_column_blob, s_column_bytes, s_column_count, s_column_int64, s_column_name, s_column_text, s_column_type, s_errcode, s_errmsg, s_errstr, s_extended_errcode, s_extended_result_codes, s_finalize, s_free, s_get_autocommit, s_interrupt, s_last_insert_rowid, s_libversion, s_libversion_number, s_open_v2, s_prepare_v2, s_reset, s_serialize, s_sourceid, s_step, s_stmt_readonly, s_total_changes, s_wal_checkpoint_v2, sys_alloc, sys_free, SYS_NAME, sys_strlen, s_value_dup, s_column_value, s_bind_value, s_exec
+from sqlite_sys import sys_now_us, s_backup_finish, s_backup_init, s_backup_pagecount, s_backup_step, s_bind_blob, s_bind_int64, s_bind_null, s_bind_parameter_count, s_bind_parameter_index, s_bind_parameter_name, s_bind_text, s_busy_timeout, s_changes, s_clear_bindings, s_close_v2, s_column_blob, s_column_bytes, s_column_count, s_column_int64, s_column_name, s_column_text, s_column_type, s_errcode, s_errmsg, s_errstr, s_extended_errcode, s_extended_result_codes, s_finalize, s_free, s_get_autocommit, s_interrupt, s_last_insert_rowid, s_libversion, s_libversion_number, s_open_v2, s_prepare_v2, s_reset, s_serialize, s_sourceid, s_step, s_stmt_readonly, s_total_changes, s_wal_checkpoint_v2, sys_alloc, sys_free, SYS_NAME, sys_strlen, s_value_dup, s_column_value, s_bind_value, s_exec
 from sqlite._bits import int_to_real_bits
 
 # result codes (sqlite3.h)
@@ -871,3 +871,7 @@ def source_id() -> str:
 
 def system_layer() -> str:
     return SYS_NAME
+
+# a monotonic clock in microseconds, for benchmarks
+def monotonic_us() -> int:
+    return sys_now_us()

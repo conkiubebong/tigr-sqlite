@@ -21,6 +21,24 @@ def sys_free(p: int) -> None:
 def sys_strlen(p: int) -> int:
     return int(_k_strlen(p))
 
+@extern("C", dll="kernel32.dll", name="QueryPerformanceCounter")
+def _k_qpc(p: int) -> i32:
+    pass
+
+@extern("C", dll="kernel32.dll", name="QueryPerformanceFrequency")
+def _k_qpf(p: int) -> i32:
+    pass
+
+# a monotonic clock in microseconds (benchmarks, busy loops)
+def sys_now_us() -> int:
+    c: int = mem.alloc(16)
+    _k_qpf(c)
+    freq: int = mem.read_i64(c)
+    _k_qpc(c)
+    t: int = mem.read_i64(c)
+    mem.free(c)
+    return (t // freq) * 1000000 + ((t % freq) * 1000000) // freq
+
 
 # ---- SQLite entry points (dll=winsqlite3.dll) ----
 

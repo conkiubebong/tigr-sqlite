@@ -7,6 +7,8 @@
 # calls, no float constants, no list/str/double extern arguments, no indirect calls, and `mem.alloc`
 # crashes (memory comes from libc calloc).
 
+import mem
+
 SYS_NAME: str = "@LABEL@"
 
 @extern("C", dll="libc.so.6", name="calloc")
@@ -30,3 +32,15 @@ def sys_free(p: int) -> None:
 
 def sys_strlen(p: int) -> int:
     return _c_strlen(p)
+
+@extern("C", dll="libc.so.6", name="clock_gettime")
+def _c_clock_gettime(clock: i32, ts: int) -> i32:
+    pass
+
+# a monotonic clock in microseconds (benchmarks, busy loops)
+def sys_now_us() -> int:
+    ts: int = sys_alloc(16)
+    _c_clock_gettime(i32(1), ts)
+    t: int = mem.read_i64(ts) * 1000000 + mem.read_i64(ts + 8) // 1000
+    sys_free(ts)
+    return t
