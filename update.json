@@ -1,0 +1,10 @@
+{
+  "name": "tigr-sqlite",
+  "description": "SQLite binding for Tigr: open, prepare, bind, step, transactions, errors with codes, backup.",
+  "latest": "",
+  "versions": {},
+  "imports": [
+    "sqlite"
+  ],
+  "verified_targets": []
+}
