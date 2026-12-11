@@ -1,4 +1,4 @@
-﻿# sqlite/_core.tg - Connection, Statement, Rows, Value and SqliteError over the system layer.
+# sqlite/_core.tg - Connection, Statement, Rows, Value and SqliteError over the system layer.
 #
 # Kept to the subset the Linux back end compiles: no module `global`, no virtual calls, no float
 # constants. A REAL is held as the bit pattern of its IEEE-754 double (`real_bits`); `real(f)` and
@@ -146,6 +146,25 @@ def _get_bytes(p: int, n: int) -> list[u8]:
         b.append(u8(mem.read_u8(p + i)))
         i += 1
     return b
+
+# UTF-8 bytes (no terminator) to a str; a NUL byte inside the text is kept (decode_utf8 alone stops
+# at the first NUL)
+def text_of_bytes(b: list[u8]) -> str:
+    has_nul: bool = False
+    for x in b:
+        if int(x) == 0:
+            has_nul = True
+    if not has_nul:
+        return b.decode_utf8()
+    out: str = ""
+    seg: list[u8] = []
+    for x in b:
+        if int(x) == 0:
+            out = out + seg.decode_utf8() + chr(0)
+            seg = []
+        else:
+            seg.append(x)
+    return out + seg.decode_utf8()
 
 # text of a NUL-terminated native string ("" for a null pointer)
 def _read_cstr(p: int) -> str:
@@ -468,8 +487,7 @@ class Statement:
         n: int = int(s_column_bytes(self.st, i32(i)))
         if p == 0:
             return ""
-        b: list[u8] = _get_bytes(p, n)
-        return b.decode_utf8()
+        return text_of_bytes(_get_bytes(p, n))
 
     def get_blob(self, i: int) -> list[u8]:
         p: int = s_column_blob(self.st, i32(i))

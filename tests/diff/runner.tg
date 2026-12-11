@@ -1,4 +1,4 @@
-﻿# tests/diff/runner.tg - runs a scenario file (see tests/diff/PROTOCOL.md) against tigr-sqlite and
+# tests/diff/runner.tg - runs a scenario file (see tests/diff/PROTOCOL.md) against tigr-sqlite and
 # prints the canonical result stream. The Rust (rusqlite) and Go (modernc.org/sqlite) runners in
 # tests/diff/rust and tests/diff/go print the same stream for the same scenario.
 #
@@ -34,9 +34,7 @@ def bytes_of_hex(h: str) -> list[u8]:
     return out
 
 def text_of_hex(h: str) -> str:
-    b: list[u8] = bytes_of_hex(h)
-    b.append(u8(0))
-    return b.decode_utf8()
+    return sqlite.text_of_bytes(bytes_of_hex(h))
 
 # int("-9223372036854775808") raises ValueError in DaoMai 0.2.4, so the minimum is spelled out
 def parse_i64(s: str) -> int:
@@ -51,6 +49,28 @@ def parse_bits(h: str) -> int:
     if hi >= 2147483648:
         hi -= 4294967296
     return hi * 4294967296 + lo
+
+# in the SQL part of a line, the two characters \n mean a newline and \\ means a backslash
+def unescape_sql(s: str) -> str:
+    if s.find("\\") < 0:
+        return s
+    out: list[str] = []
+    i: int = 0
+    while i < len(s):
+        ch: str = s[i]
+        if ch == "\\" and i + 1 < len(s):
+            nx: str = s[i + 1]
+            if nx == "n":
+                out.append(chr(10))
+                i += 2
+                continue
+            if nx == "\\":
+                out.append("\\")
+                i += 2
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 def parse_params(tokens: list[str]) -> list[sqlite.Value]:
     out: list[sqlite.Value] = []
@@ -136,6 +156,7 @@ def main() -> None:
         if bar >= 0:
             sql = rest[0:bar]
             tokens = rest[bar + 5:].split(" ")
+        sql = unescape_sql(sql)
         params: list[sqlite.Value] = parse_params(tokens)
         db: sqlite.Connection = conns[cur]
         if cmd == "BATCH":

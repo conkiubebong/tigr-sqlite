@@ -94,13 +94,6 @@ def _x_errstr(rc: i32) -> int:
 def s_errstr(rc: i32) -> int:
     return _x_errstr(rc)
 
-@extern("C", dll="sqlite3.dll", name="sqlite3_error_offset")
-def _x_error_offset(db: int) -> i32:
-    pass
-
-def s_error_offset(db: int) -> i32:
-    return _x_error_offset(db)
-
 @extern("C", dll="sqlite3.dll", name="sqlite3_prepare_v2")
 def _x_prepare_v2(db: int, sql: int, nbyte: i32, out: int, tail: int) -> i32:
     pass
@@ -310,13 +303,6 @@ def _x_db_readonly(db: int, name: int) -> i32:
 
 def s_db_readonly(db: int, name: int) -> i32:
     return _x_db_readonly(db, name)
-
-@extern("C", dll="sqlite3.dll", name="sqlite3_txn_state")
-def _x_txn_state(db: int, name: int) -> i32:
-    pass
-
-def s_txn_state(db: int, name: int) -> i32:
-    return _x_txn_state(db, name)
 
 @extern("C", dll="sqlite3.dll", name="sqlite3_stmt_readonly")
 def _x_stmt_readonly(st: int) -> i32:

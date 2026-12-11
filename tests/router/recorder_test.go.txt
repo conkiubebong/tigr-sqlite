@@ -1,0 +1,260 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"fmt"
+	"math"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+
+	"modernc.org/sqlite"
+)
+
+// Recording wrapper around the modernc driver: every statement the store sends is appended to
+// $REC_OUT in the scenario protocol of tigr-sqlite tests/diff.
+var recDriverName = "sqlite-rec"
+
+var (
+	recMu    sync.Mutex
+	recFile  *os.File
+	recNext  int
+	recLast  string
+	recPaths = map[string]string{}
+)
+
+type recDriver struct{ inner *sqlite.Driver }
+
+func esc(sql string) string {
+	sql = strings.ReplaceAll(sql, "\\", "\\\\")
+	sql = strings.ReplaceAll(sql, "\r", "")
+	sql = strings.ReplaceAll(sql, "\n", "\\n")
+	return sql
+}
+
+func hx(b []byte) string { return fmt.Sprintf("%x", b) }
+
+func encArgs(args []driver.NamedValue) string {
+	if len(args) == 0 {
+		return ""
+	}
+	parts := make([]string, len(args))
+	for i, a := range args {
+		switch v := a.Value.(type) {
+		case nil:
+			parts[i] = "n"
+		case int64:
+			parts[i] = fmt.Sprintf("i:%d", v)
+		case float64:
+			parts[i] = fmt.Sprintf("r:%016x", math.Float64bits(v))
+		case bool:
+			if v {
+				parts[i] = "i:1"
+			} else {
+				parts[i] = "i:0"
+			}
+		case string:
+			parts[i] = "t:" + hx([]byte(v))
+		case []byte:
+			parts[i] = "b:" + hx(v)
+		default:
+			parts[i] = "t:" + hx([]byte(fmt.Sprint(v)))
+		}
+	}
+	return " ||| " + strings.Join(parts, " ")
+}
+
+func emit(id string, line string) {
+	recMu.Lock()
+	defer recMu.Unlock()
+	if recFile == nil {
+		return
+	}
+	if id != recLast {
+		fmt.Fprintf(recFile, "USE %s\n", id)
+		recLast = id
+	}
+	fmt.Fprintln(recFile, line)
+}
+
+func (d *recDriver) Open(name string) (driver.Conn, error) {
+	c, err := d.inner.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	recMu.Lock()
+	recNext++
+	id := fmt.Sprintf("c%d", recNext)
+	recMu.Unlock()
+	path := name
+	timeout := ""
+	if name != ":memory:" {
+		q := ""
+		p := name
+		if strings.HasPrefix(name, "file:") {
+			u, perr := url.Parse(name)
+			if perr == nil {
+				p = strings.TrimPrefix(u.Path, "/")
+				vals := u.Query()
+				if mode := vals.Get("mode"); mode != "" {
+					q = "?mode=" + mode
+				}
+				if vals.Get("_pragma") != "" {
+					timeout = "5000"
+				}
+			}
+		}
+		abs, _ := filepath.Abs(p)
+		recMu.Lock()
+		rel, ok := recPaths[abs]
+		if !ok {
+			rel = fmt.Sprintf("rec%d.db", len(recPaths)+1)
+			recPaths[abs] = rel
+		}
+		recMu.Unlock()
+		path = rel
+		if q != "" {
+			path = "file:" + rel + q
+		}
+	}
+	emit(id, "# test "+callerTest())
+	emit(id, fmt.Sprintf("OPEN %s %s", id, path))
+	if timeout != "" {
+		emit(id, "TIMEOUT "+timeout)
+	}
+	return &recConn{inner: c, id: id}, nil
+}
+
+type recConn struct {
+	inner driver.Conn
+	id    string
+}
+
+func (c *recConn) Prepare(q string) (driver.Stmt, error) {
+	s, err := c.inner.Prepare(q)
+	if err != nil {
+		return nil, err
+	}
+	return &recStmt{inner: s, c: c, q: q}, nil
+}
+func (c *recConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
+	s, err := c.inner.(driver.ConnPrepareContext).PrepareContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return &recStmt{inner: s, c: c, q: q}, nil
+}
+func (c *recConn) Close() error {
+	emit(c.id, "CLOSE "+c.id)
+	return c.inner.Close()
+}
+func (c *recConn) Begin() (driver.Tx, error) { return c.BeginTx(context.Background(), driver.TxOptions{}) }
+func (c *recConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	tx, err := c.inner.(driver.ConnBeginTx).BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	emit(c.id, "BATCH BEGIN")
+	return &recTx{inner: tx, c: c}, nil
+}
+func (c *recConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	kind := "DML"
+	if strings.Contains(strings.TrimRight(strings.TrimSpace(q), ";"), ";") {
+		kind = "BATCH"
+	}
+	emit(c.id, kind+" "+esc(strings.TrimSpace(q))+encArgs(args))
+	return c.inner.(driver.ExecerContext).ExecContext(ctx, q, args)
+}
+func (c *recConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	emit(c.id, "QUERY "+esc(strings.TrimSpace(q))+encArgs(args))
+	return c.inner.(driver.QueryerContext).QueryContext(ctx, q, args)
+}
+func (c *recConn) Ping(ctx context.Context) error {
+	return c.inner.(driver.Pinger).Ping(ctx)
+}
+func (c *recConn) ResetSession(ctx context.Context) error {
+	if r, ok := c.inner.(driver.SessionResetter); ok {
+		return r.ResetSession(ctx)
+	}
+	return nil
+}
+func (c *recConn) IsValid() bool {
+	if v, ok := c.inner.(driver.Validator); ok {
+		return v.IsValid()
+	}
+	return true
+}
+func (c *recConn) Serialize() ([]byte, error) {
+	emit(c.id, "# Serialize()")
+	return c.inner.(interface{ Serialize() ([]byte, error) }).Serialize()
+}
+
+type recTx struct {
+	inner driver.Tx
+	c     *recConn
+}
+
+func (t *recTx) Commit() error   { emit(t.c.id, "BATCH COMMIT"); return t.inner.Commit() }
+func (t *recTx) Rollback() error { emit(t.c.id, "BATCH ROLLBACK"); return t.inner.Rollback() }
+
+type recStmt struct {
+	inner driver.Stmt
+	c     *recConn
+	q     string
+}
+
+func (s *recStmt) Close() error  { return s.inner.Close() }
+func (s *recStmt) NumInput() int { return s.inner.NumInput() }
+func (s *recStmt) Exec(args []driver.Value) (driver.Result, error) {
+	return nil, fmt.Errorf("unexpected Exec")
+}
+func (s *recStmt) Query(args []driver.Value) (driver.Rows, error) {
+	return nil, fmt.Errorf("unexpected Query")
+}
+func (s *recStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
+	emit(s.c.id, "DML "+esc(strings.TrimSpace(s.q))+encArgs(args))
+	return s.inner.(driver.StmtExecContext).ExecContext(ctx, args)
+}
+func (s *recStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
+	emit(s.c.id, "QUERY "+esc(strings.TrimSpace(s.q))+encArgs(args))
+	return s.inner.(driver.StmtQueryContext).QueryContext(ctx, args)
+}
+
+func TestMain(m *testing.M) {
+	if out := os.Getenv("REC_OUT"); out != "" {
+		f, err := os.Create(out)
+		if err != nil {
+			panic(err)
+		}
+		recFile = f
+	}
+	sql.Register(recDriverName, &recDriver{inner: &sqlite.Driver{}})
+	code := m.Run()
+	if recFile != nil {
+		recFile.Close()
+	}
+	os.Exit(code)
+}
+
+func callerTest() string {
+	pcs := make([]uintptr, 40)
+	n := runtime.Callers(2, pcs)
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		fr, more := frames.Next()
+		name := fr.Function
+		if i := strings.LastIndex(name, "."); i >= 0 && strings.HasPrefix(name[i+1:], "Test") {
+			return name[i+1:]
+		}
+		if !more {
+			break
+		}
+	}
+	return "unknown"
+}

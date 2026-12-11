@@ -1,4 +1,4 @@
-﻿# Generates the extern declaration files of the system layer from one function table:
+# Generates the extern declaration files of the system layer from one function table:
 #   sqlite/_sys_linux.tg   libsqlite3.so.0
 #   sqlite/_sys_win.tg     winsqlite3.dll (system copy)
 #   sqlite/_sys_windll.tg  sqlite3.dll (official build next to the program)
@@ -12,7 +12,6 @@ $fns = @(
   @('close_v2','i32','db: int'),
   @('errmsg','int','db: int'), @('errcode','i32','db: int'), @('extended_errcode','i32','db: int'),
   @('extended_result_codes','i32','db: int, on: i32'), @('errstr','int','rc: i32'),
-  @('error_offset','i32','db: int'),
   @('prepare_v2','i32','db: int, sql: int, nbyte: i32, out: int, tail: int'),
   @('finalize','i32','st: int'), @('reset','i32','st: int'), @('clear_bindings','i32','st: int'),
   @('step','i32','st: int'),
@@ -31,7 +30,7 @@ $fns = @(
   @('changes','i32','db: int'), @('total_changes','i32','db: int'),
   @('last_insert_rowid','int','db: int'), @('busy_timeout','i32','db: int, ms: i32'),
   @('get_autocommit','i32','db: int'), @('db_filename','int','db: int, name: int'),
-  @('db_readonly','i32','db: int, name: int'), @('txn_state','i32','db: int, name: int'),
+  @('db_readonly','i32','db: int, name: int'),
   @('stmt_readonly','i32','st: int'), @('sql','int','st: int'), @('interrupt','None','db: int'),
   @('wal_checkpoint_v2','i32','db: int, name: int, mode: i32, nlog: int, nckpt: int'),
   @('exec','i32','db: int, sql: int, cb: int, arg: int, err: int'),
