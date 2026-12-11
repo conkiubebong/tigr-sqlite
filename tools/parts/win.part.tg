@@ -1,0 +1,21 @@
+# sqlite/_sys_win*.tg - the Windows x64 system layer over @DLL@ (winsqlite3.dll is the copy of SQLite
+# that ships with Windows 10 1809 and later). _sys_win is the default selection of sqlite_sys.tg.
+# To use an official sqlite3.dll placed next to the program instead, put a file `sqlite_sys.tg`
+# next to the program:    from sqlite._sys_windll import *
+import mem
+
+SYS_NAME: str = "@LABEL@"
+
+@extern("C", dll="kernel32.dll", name="lstrlenA")
+def _k_strlen(p: int) -> i32:
+    pass
+
+# zero-filled native memory of at least n bytes
+def sys_alloc(n: int) -> int:
+    return mem.alloc(n + 8)
+
+def sys_free(p: int) -> None:
+    mem.free(p)
+
+def sys_strlen(p: int) -> int:
+    return int(_k_strlen(p))

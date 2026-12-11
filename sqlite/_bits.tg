@@ -1,0 +1,35 @@
+﻿# sqlite/_bits.tg - integer to IEEE-754 double bits without any float operation.
+# The IEEE-754 bits of the double nearest to the integer v (round half to even).
+def int_to_real_bits(v: int) -> int:
+    if v == 0:
+        return 0
+    sign: int = 0
+    m: int = v
+    if v < 0:
+        sign = -4611686018427387904 * 2
+        if v == sign:
+            return sign + (1086 * 4503599627370496)
+        m = -v
+    n: int = 0
+    t: int = m
+    while t > 0:
+        n += 1
+        t = t >> 1
+    if n <= 53:
+        m = m << (53 - n)
+    else:
+        sh: int = n - 53
+        low: int = m & ((1 << sh) - 1)
+        half: int = 1 << (sh - 1)
+        m = m >> sh
+        if low > half or (low == half and (m & 1) == 1):
+            m += 1
+            if m == 9007199254740992:
+                m = 4503599627370496 * 2
+                m = m >> 1
+                n += 1
+    frac: int = m & 4503599627370495
+    expo: int = n - 1 + 1023
+    return sign + expo * 4503599627370496 + frac
+
+

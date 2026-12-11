@@ -1,0 +1,186 @@
+﻿# tests/diff/runner.tg - runs a scenario file (see tests/diff/PROTOCOL.md) against tigr-sqlite and
+# prints the canonical result stream. The Rust (rusqlite) and Go (modernc.org/sqlite) runners in
+# tests/diff/rust and tests/diff/go print the same stream for the same scenario.
+#
+#   daomai run tests/diff/runner.tg scenario.txt          (Windows)
+#   ./runner scenario.txt                                  (a Linux build; see tests/linux)
+import sys
+import fs
+import sqlite
+
+HEX: str = "0123456789abcdef"
+
+def hex_of(b: list[u8]) -> str:
+    out: list[str] = []
+    for x in b:
+        v: int = int(x)
+        out.append(HEX[v >> 4] + HEX[v & 15])
+    return "".join(out)
+
+def hex_of_str(s: str) -> str:
+    z: list[u8] = s.encode_utf8z()
+    z.pop()
+    return hex_of(z)
+
+def hex_val(c: str) -> int:
+    return HEX.find(c)
+
+def bytes_of_hex(h: str) -> list[u8]:
+    out: list[u8] = []
+    i: int = 0
+    while i + 1 < len(h):
+        out.append(u8(hex_val(h[i]) * 16 + hex_val(h[i + 1])))
+        i += 2
+    return out
+
+def text_of_hex(h: str) -> str:
+    b: list[u8] = bytes_of_hex(h)
+    b.append(u8(0))
+    return b.decode_utf8()
+
+# int("-9223372036854775808") raises ValueError in DaoMai 0.2.4, so the minimum is spelled out
+def parse_i64(s: str) -> int:
+    if s == "-9223372036854775808":
+        return -9223372036854775807 - 1
+    return int(s)
+
+# 16 hex digits to the signed 64-bit int with that bit pattern
+def parse_bits(h: str) -> int:
+    hi: int = int(h[0:8], 16)
+    lo: int = int(h[8:16], 16)
+    if hi >= 2147483648:
+        hi -= 4294967296
+    return hi * 4294967296 + lo
+
+def parse_params(tokens: list[str]) -> list[sqlite.Value]:
+    out: list[sqlite.Value] = []
+    for t in tokens:
+        if t == "":
+            continue
+        if t == "n":
+            out.append(sqlite.null())
+        elif t.startswith("i:"):
+            out.append(sqlite.integer(parse_i64(t[2:])))
+        elif t.startswith("r:"):
+            out.append(sqlite.real_bits(parse_bits(t[2:])))
+        elif t.startswith("t:"):
+            out.append(sqlite.text(text_of_hex(t[2:])))
+        elif t.startswith("b:"):
+            out.append(sqlite.blob(bytes_of_hex(t[2:])))
+    return out
+
+def show_value(stmt: sqlite.Statement, i: int) -> str:
+    k: int = stmt.column_type(i)
+    if k == 5:
+        return "N"
+    if k == 1:
+        return "I:" + str(stmt.get_int(i))
+    if k == 2:
+        return "R:" + hex16(stmt.get_real_bits(i))
+    if k == 3:
+        return "T:" + hex_of(stmt.get_blob(i))
+    return "B:" + hex_of(stmt.get_blob(i))
+
+# 16 hex digits of the two's complement bit pattern
+def hex16(v: int) -> str:
+    out: list[str] = []
+    i: int = 15
+    while i >= 0:
+        nib: int = (v >> (i * 4)) & 15
+        out.append(HEX[nib])
+        i -= 1
+    return "".join(out)
+
+def report_error(e: sqlite.SqliteError) -> None:
+    print("ERR " + str(e.code) + " " + str(e.extended))
+    print("MSG " + hex_of_str(e.message))
+
+def main() -> None:
+    text_in: str = fs.read_text(sys.argv[len(sys.argv) - 1])
+    conns: dict[str, sqlite.Connection] = {}
+    cur: str = ""
+    for raw in text_in.split("\n"):
+        line: str = raw
+        if line.endswith("\r"):
+            line = line[0:len(line) - 1]
+        if line == "" or line.startswith("#"):
+            continue
+        sp: int = line.find(" ")
+        cmd: str = line
+        rest: str = ""
+        if sp >= 0:
+            cmd = line[0:sp]
+            rest = line[sp + 1:]
+        if cmd == "OPEN":
+            parts: list[str] = rest.split(" ")
+            try:
+                conns[parts[0]] = sqlite.open(parts[1])
+                cur = parts[0]
+                print("OPENED")
+            except sqlite.SqliteError as e:
+                report_error(e)
+            continue
+        if cmd == "USE":
+            cur = rest
+            continue
+        if cmd == "CLOSE":
+            conns[rest].close()
+            print("CLOSED")
+            continue
+        if cmd == "TIMEOUT":
+            conns[cur].busy_timeout(int(rest))
+            continue
+        sql: str = rest
+        tokens: list[str] = []
+        bar: int = rest.find(" ||| ")
+        if bar >= 0:
+            sql = rest[0:bar]
+            tokens = rest[bar + 5:].split(" ")
+        params: list[sqlite.Value] = parse_params(tokens)
+        db: sqlite.Connection = conns[cur]
+        if cmd == "BATCH":
+            try:
+                db.execute_batch(sql)
+                print("OK")
+            except sqlite.SqliteError as e:
+                report_error(e)
+        elif cmd == "EXEC":
+            try:
+                db.execute(sql, params)
+                print("OK")
+            except sqlite.SqliteError as e:
+                report_error(e)
+        elif cmd == "DML":
+            try:
+                n: int = db.execute(sql, params)
+                print("OK changes=" + str(n) + " rowid=" + str(db.last_insert_rowid()))
+            except sqlite.SqliteError as e:
+                report_error(e)
+        elif cmd == "QUERY":
+            try:
+                stmt: sqlite.Statement = db.prepare(sql)
+                names: list[str] = []
+                for nm in stmt.column_names():
+                    names.append(hex_of_str(nm))
+                print("COLS " + " ".join(names))
+                stmt.bind_all(params)
+                count: int = 0
+                ncols: int = stmt.column_count()
+                try:
+                    while stmt.step():
+                        vals: list[str] = []
+                        j: int = 0
+                        while j < ncols:
+                            vals.append(show_value(stmt, j))
+                            j += 1
+                        print("ROW " + " ".join(vals))
+                        count += 1
+                    print("END " + str(count))
+                except sqlite.SqliteError as e2:
+                    print("END " + str(count))
+                    report_error(e2)
+                stmt.finalize()
+            except sqlite.SqliteError as e:
+                report_error(e)
+
+main()

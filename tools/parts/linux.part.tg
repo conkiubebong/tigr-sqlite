@@ -1,0 +1,32 @@
+# sqlite/_sys_linux.tg - the Linux x86-64 system layer: libsqlite3.so.0 and libc through ints only.
+#
+# Selected by a one-line file `sqlite_sys.tg` next to the program (local files win over installed
+# modules):    from sqlite._sys_linux import *
+#
+# Written in the subset the Linux back end of DaoMai 0.2.4 compiles: no module `global`, no virtual
+# calls, no float constants, no list/str/double extern arguments, no indirect calls, and `mem.alloc`
+# crashes (memory comes from libc calloc).
+
+SYS_NAME: str = "@LABEL@"
+
+@extern("C", dll="libc.so.6", name="calloc")
+def _c_calloc(n: int, size: int) -> int:
+    pass
+
+@extern("C", dll="libc.so.6", name="free")
+def _c_free(p: int) -> None:
+    pass
+
+@extern("C", dll="libc.so.6", name="strlen")
+def _c_strlen(p: int) -> int:
+    pass
+
+# zero-filled native memory of at least n bytes
+def sys_alloc(n: int) -> int:
+    return _c_calloc(1, n + 8)
+
+def sys_free(p: int) -> None:
+    _c_free(p)
+
+def sys_strlen(p: int) -> int:
+    return _c_strlen(p)

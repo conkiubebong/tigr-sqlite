@@ -1,0 +1,855 @@
+﻿# sqlite/_core.tg - Connection, Statement, Rows, Value and SqliteError over the system layer.
+#
+# Kept to the subset the Linux back end compiles: no module `global`, no virtual calls, no float
+# constants. A REAL is held as the bit pattern of its IEEE-754 double (`real_bits`); `real(f)` and
+# `get_real(i)` convert at the edge and are for programs that may use `float` (Windows).
+import mem
+from sqlite_sys import s_backup_finish, s_backup_init, s_backup_pagecount, s_backup_step, s_bind_blob, s_bind_int64, s_bind_null, s_bind_parameter_count, s_bind_parameter_index, s_bind_parameter_name, s_bind_text, s_busy_timeout, s_changes, s_clear_bindings, s_close_v2, s_column_blob, s_column_bytes, s_column_count, s_column_int64, s_column_name, s_column_text, s_column_type, s_errcode, s_errmsg, s_errstr, s_extended_errcode, s_extended_result_codes, s_finalize, s_free, s_get_autocommit, s_interrupt, s_last_insert_rowid, s_libversion, s_libversion_number, s_open_v2, s_prepare_v2, s_reset, s_serialize, s_sourceid, s_step, s_stmt_readonly, s_total_changes, s_wal_checkpoint_v2, sys_alloc, sys_free, SYS_NAME, sys_strlen, s_value_dup, s_column_value, s_bind_value, s_exec
+from sqlite._bits import int_to_real_bits
+
+# result codes (sqlite3.h)
+SQLITE_OK: int = 0
+SQLITE_ERROR: int = 1
+SQLITE_INTERNAL: int = 2
+SQLITE_PERM: int = 3
+SQLITE_ABORT: int = 4
+SQLITE_BUSY: int = 5
+SQLITE_LOCKED: int = 6
+SQLITE_NOMEM: int = 7
+SQLITE_READONLY: int = 8
+SQLITE_INTERRUPT: int = 9
+SQLITE_IOERR: int = 10
+SQLITE_CORRUPT: int = 11
+SQLITE_NOTFOUND: int = 12
+SQLITE_FULL: int = 13
+SQLITE_CANTOPEN: int = 14
+SQLITE_PROTOCOL: int = 15
+SQLITE_EMPTY: int = 16
+SQLITE_SCHEMA: int = 17
+SQLITE_TOOBIG: int = 18
+SQLITE_CONSTRAINT: int = 19
+SQLITE_MISMATCH: int = 20
+SQLITE_MISUSE: int = 21
+SQLITE_NOLFS: int = 22
+SQLITE_AUTH: int = 23
+SQLITE_FORMAT: int = 24
+SQLITE_RANGE: int = 25
+SQLITE_NOTADB: int = 26
+SQLITE_NOTICE: int = 27
+SQLITE_WARNING: int = 28
+SQLITE_ROW: int = 100
+SQLITE_DONE: int = 101
+
+# value kinds (sqlite3_column_type)
+SQLITE_INTEGER: int = 1
+SQLITE_FLOAT: int = 2
+SQLITE_TEXT: int = 3
+SQLITE_BLOB: int = 4
+SQLITE_NULL: int = 5
+
+# open flags
+SQLITE_OPEN_READONLY: int = 1
+SQLITE_OPEN_READWRITE: int = 2
+SQLITE_OPEN_CREATE: int = 4
+SQLITE_OPEN_URI: int = 64
+SQLITE_OPEN_NOMUTEX: int = 32768
+SQLITE_OPEN_FULLMUTEX: int = 65536
+SQLITE_OPEN_EXRESCODE: int = 33554432
+
+# the default of open(): read-write, create, file: URIs allowed, no per-connection mutex (a Tigr
+# program has one thread)
+OPEN_DEFAULT: int = 6 + 64 + 32768
+
+class SqliteError(Exception):
+    def __init__(self, message: str, code: int, extended: int, sql: str):
+        super().__init__(message)
+        self.message: str = message
+        self.code: int = code
+        self.extended: int = extended
+        self.sql: str = sql
+
+    def describe(self) -> str:
+        s: str = "sqlite error " + error_name(self.extended) + " (" + str(self.extended) + "): " + self.message
+        return s
+
+def error_name(code: int) -> str:
+    base: int = code & 255
+    ext: int = code >> 8
+    names: list[str] = ["SQLITE_OK", "SQLITE_ERROR", "SQLITE_INTERNAL", "SQLITE_PERM", "SQLITE_ABORT", "SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_NOMEM", "SQLITE_READONLY", "SQLITE_INTERRUPT", "SQLITE_IOERR", "SQLITE_CORRUPT", "SQLITE_NOTFOUND", "SQLITE_FULL", "SQLITE_CANTOPEN", "SQLITE_PROTOCOL", "SQLITE_EMPTY", "SQLITE_SCHEMA", "SQLITE_TOOBIG", "SQLITE_CONSTRAINT", "SQLITE_MISMATCH", "SQLITE_MISUSE", "SQLITE_NOLFS", "SQLITE_AUTH", "SQLITE_FORMAT", "SQLITE_RANGE", "SQLITE_NOTADB", "SQLITE_NOTICE", "SQLITE_WARNING"]
+    name: str = "SQLITE_UNKNOWN"
+    if base == 100:
+        name = "SQLITE_ROW"
+    elif base == 101:
+        name = "SQLITE_DONE"
+    elif base < len(names):
+        name = names[base]
+    if ext == 0:
+        return name
+    if base == 19:
+        if ext == 1:
+            return "SQLITE_CONSTRAINT_CHECK"
+        if ext == 2:
+            return "SQLITE_CONSTRAINT_COMMITHOOK"
+        if ext == 3:
+            return "SQLITE_CONSTRAINT_FOREIGNKEY"
+        if ext == 4:
+            return "SQLITE_CONSTRAINT_FUNCTION"
+        if ext == 5:
+            return "SQLITE_CONSTRAINT_NOTNULL"
+        if ext == 6:
+            return "SQLITE_CONSTRAINT_PRIMARYKEY"
+        if ext == 7:
+            return "SQLITE_CONSTRAINT_TRIGGER"
+        if ext == 8:
+            return "SQLITE_CONSTRAINT_UNIQUE"
+        if ext == 9:
+            return "SQLITE_CONSTRAINT_VTAB"
+        if ext == 10:
+            return "SQLITE_CONSTRAINT_ROWID"
+    if base == 5 and ext == 1:
+        return "SQLITE_BUSY_RECOVERY"
+    if base == 5 and ext == 2:
+        return "SQLITE_BUSY_SNAPSHOT"
+    if base == 5 and ext == 3:
+        return "SQLITE_BUSY_TIMEOUT"
+    if base == 6 and ext == 1:
+        return "SQLITE_LOCKED_SHAREDCACHE"
+    if base == 8 and ext == 5:
+        return "SQLITE_READONLY_DBMOVED"
+    if base == 14 and ext == 1:
+        return "SQLITE_CANTOPEN_NOTEMPDIR"
+    if base == 14 and ext == 2:
+        return "SQLITE_CANTOPEN_ISDIR"
+    if base == 14 and ext == 3:
+        return "SQLITE_CANTOPEN_FULLPATH"
+    return name + "+" + str(ext)
+
+# ---- native text helpers -----------------------------------------------------------------
+
+def _put_bytes(p: int, b: list[u8], n: int) -> None:
+    i: int = 0
+    while i < n:
+        mem.write_u8(p + i, int(b[i]))
+        i += 1
+
+# NUL-terminated copy of s in native memory; free with sys_free
+def _cstr(s: str) -> int:
+    b: list[u8] = s.encode_utf8z()
+    p: int = sys_alloc(len(b))
+    _put_bytes(p, b, len(b))
+    return p
+
+def _get_bytes(p: int, n: int) -> list[u8]:
+    b: list[u8] = []
+    i: int = 0
+    while i < n:
+        b.append(u8(mem.read_u8(p + i)))
+        i += 1
+    return b
+
+# text of a NUL-terminated native string ("" for a null pointer)
+def _read_cstr(p: int) -> str:
+    if p == 0:
+        return ""
+    n: int = sys_strlen(p)
+    b: list[u8] = _get_bytes(p, n)
+    return b.decode_utf8()
+
+# ---- REAL ------------------------------------------------------------------------------
+#
+# DaoMai 0.2.4 cannot pass or return a `double` to C on any target (and the Linux back end has no
+# float at all), so sqlite3_bind_double and sqlite3_column_double are out of reach. A REAL travels
+# as the bit pattern of its IEEE-754 double in an `int` and goes in and out through an
+# sqlite3_value, whose first 8 bytes hold the double (union MemValue, first member of the value
+# struct in every SQLite 3.x): bind_value copies it, column_value exposes it. real_selftest()
+# checks that on the library that is loaded; open() refuses REAL traffic when it fails.
+
+# [0] a protected REAL value (sqlite3_value_dup of 0.5), 0 until needed; [1] self test: 0 not run,
+# 1 passed, 2 failed; [2] byte offset of the flags of a value (20 since SQLite 3.33, 8 before)
+_RS: list[int] = [0, 0, 0]
+
+def _put_ascii(p: int, s: str) -> None:
+    b: list[u8] = s.encode_utf8z()
+    i: int = 0
+    while i < len(b):
+        mem.write_u8(p + i, int(b[i]))
+        i += 1
+
+def _real_value() -> int:
+    if _RS[0] != 0:
+        return _RS[0]
+    out: int = sys_alloc(16)
+    path: int = _cstr(":memory:")
+    s_open_v2(path, out, i32(6), 0)
+    db: int = mem.read_i64(out)
+    sql: int = _cstr("SELECT 0.5")
+    s_prepare_v2(db, sql, i32(-1), out, 0)
+    st: int = mem.read_i64(out)
+    s_step(st)
+    _RS[0] = s_value_dup(s_column_value(st, i32(0)))
+    s_finalize(st)
+    s_close_v2(db)
+    sys_free(sql)
+    sys_free(path)
+    sys_free(out)
+    return _RS[0]
+
+# bind the double with bit pattern `bits` (the path of sqlite3_bind_double: NaN becomes NULL)
+def _bind_real(st: int, i: int, bits: int) -> int:
+    if _RS[1] == 2:
+        return 21
+    v: int = _real_value()
+    mem.write_i64(v, bits)
+    return int(s_bind_value(st, i32(i), v))
+
+# bit pattern of the REAL in column i of the current row (type FLOAT; an integral REAL that SQLite
+# keeps as an integer is converted)
+def _column_real(st: int, i: int) -> int:
+    q: int = s_column_value(st, i32(i))
+    flags: int = mem.read_u16(q + _RS[2])
+    if (flags & 8) != 0:
+        return mem.read_i64(q)
+    return int_to_real_bits(s_column_int64(st, i32(i)))
+
+def real_selftest() -> bool:
+    if _RS[1] != 0:
+        return _RS[1] == 1
+    _RS[1] = 1
+    out: int = sys_alloc(16)
+    path: int = _cstr(":memory:")
+    s_open_v2(path, out, i32(6), 0)
+    db: int = mem.read_i64(out)
+    sql: int = _cstr("CREATE TABLE t(r REAL); INSERT INTO t VALUES (NULL); INSERT INTO t VALUES (3)")
+    s_exec(db, sql, 0, 0, 0)
+    sys_free(sql)
+    sql = _cstr("UPDATE t SET r = ? WHERE r IS NULL")
+    s_prepare_v2(db, sql, i32(-1), out, 0)
+    st: int = mem.read_i64(out)
+    s_bind_value(st, i32(1), _real_value())
+    mem.write_i64(_real_value(), 4591870180066957722)
+    s_bind_value(st, i32(1), _real_value())
+    s_step(st)
+    s_finalize(st)
+    sys_free(sql)
+    sql = _cstr("SELECT r FROM t ORDER BY rowid")
+    s_prepare_v2(db, sql, i32(-1), out, 0)
+    st = mem.read_i64(out)
+    s_step(st)
+    q: int = s_column_value(st, i32(0))
+    if (mem.read_u16(q + 20) & 8) != 0:
+        _RS[2] = 20
+    elif (mem.read_u16(q + 8) & 8) != 0:
+        _RS[2] = 8
+    else:
+        _RS[1] = 2
+    if _column_real(st, 0) != 4591870180066957722:
+        _RS[1] = 2
+    s_step(st)
+    if _column_real(st, 0) != 4613937818241073152:
+        _RS[1] = 2
+    s_finalize(st)
+    s_close_v2(db)
+    sys_free(sql)
+    sys_free(path)
+    sys_free(out)
+    return _RS[1] == 1
+# ---- Value ------------------------------------------------------------------------------
+
+class Value:
+    def __init__(self, kind: int, i: int, text: str, blob: list[u8]):
+        self.kind: int = kind
+        self.i: int = i
+        self.text: str = text
+        self.blob: list[u8] = blob
+
+    def is_null(self) -> bool:
+        return self.kind == 5
+
+def null() -> Value:
+    b: list[u8] = []
+    return Value(5, 0, "", b)
+
+def integer(v: int) -> Value:
+    b: list[u8] = []
+    return Value(1, v, "", b)
+
+# a REAL given as the bit pattern of its IEEE-754 double (what travels on every target)
+def real_bits(bits: int) -> Value:
+    b: list[u8] = []
+    return Value(2, bits, "", b)
+
+def text(s: str) -> Value:
+    b: list[u8] = []
+    return Value(3, 0, s, b)
+
+def blob(data: list[u8]) -> Value:
+    return Value(4, 0, "", data)
+
+# a BLOB from byte values given as ints (each 0..255)
+def blob_of(items: list[int]) -> Value:
+    b: list[u8] = []
+    for x in items:
+        b.append(u8(x))
+    return Value(4, 0, "", b)
+
+def boolean(v: bool) -> Value:
+    b: list[u8] = []
+    if v:
+        return Value(1, 1, "", b)
+    return Value(1, 0, "", b)
+
+# a REAL from a float (programs that can use float: Windows)
+def real(f: float) -> Value:
+    c: int = sys_alloc(16)
+    mem.write_f64(c, f)
+    bits: int = mem.read_i64(c)
+    sys_free(c)
+    return real_bits(bits)
+
+# the float held by a REAL value
+def value_float(v: Value) -> float:
+    c: int = sys_alloc(16)
+    mem.write_i64(c, v.i)
+    f: float = mem.read_f64(c)
+    sys_free(c)
+    return f
+
+def value_kind_name(kind: int) -> str:
+    if kind == 1:
+        return "INTEGER"
+    if kind == 2:
+        return "REAL"
+    if kind == 3:
+        return "TEXT"
+    if kind == 4:
+        return "BLOB"
+    return "NULL"
+
+# ---- errors -----------------------------------------------------------------------------
+
+def _error_from(db: int, rc: int, sql: str) -> SqliteError:
+    msg: str = _read_cstr(s_errmsg(db))
+    ext: int = int(s_extended_errcode(db))
+    if (ext & 255) != (rc & 255):
+        ext = rc
+    return SqliteError(msg, rc & 255, ext, sql)
+
+def _error_from_code(rc: int, sql: str) -> SqliteError:
+    msg: str = _read_cstr(s_errstr(i32(rc)))
+    return SqliteError(msg, rc & 255, rc, sql)
+
+# ---- Statement and Rows ------------------------------------------------------------------
+
+class Statement:
+    def __init__(self, db: int, st: int, sql: str):
+        self.db: int = db
+        self.st: int = st
+        self.sql: str = sql
+        self.live: bool = True
+
+    def column_count(self) -> int:
+        return int(s_column_count(self.st))
+
+    def column_name(self, i: int) -> str:
+        return _read_cstr(s_column_name(self.st, i32(i)))
+
+    def column_names(self) -> list[str]:
+        out: list[str] = []
+        n: int = int(s_column_count(self.st))
+        i: int = 0
+        while i < n:
+            out.append(self.column_name(i))
+            i += 1
+        return out
+
+    def parameter_count(self) -> int:
+        return int(s_bind_parameter_count(self.st))
+
+    def parameter_index(self, name: str) -> int:
+        p: int = _cstr(name)
+        r: int = int(s_bind_parameter_index(self.st, p))
+        sys_free(p)
+        return r
+
+    def parameter_name(self, i: int) -> str:
+        return _read_cstr(s_bind_parameter_name(self.st, i32(i)))
+
+    def is_readonly(self) -> bool:
+        return int(s_stmt_readonly(self.st)) != 0
+
+    def _check(self, rc: int) -> None:
+        if rc != 0:
+            raise _error_from(self.db, rc, self.sql)
+
+    def bind(self, index: int, v: Value) -> None:
+        rc: int = 0
+        if v.kind == 1:
+            rc = int(s_bind_int64(self.st, i32(index), v.i))
+        elif v.kind == 2:
+            rc = _bind_real(self.st, index, v.i)
+        elif v.kind == 3:
+            b: list[u8] = v.text.encode_utf8z()
+            n: int = len(b) - 1
+            p: int = sys_alloc(len(b))
+            _put_bytes(p, b, n)
+            rc = int(s_bind_text(self.st, i32(index), p, i32(n), -1))
+            sys_free(p)
+        elif v.kind == 4:
+            n2: int = len(v.blob)
+            p2: int = sys_alloc(n2 + 1)
+            _put_bytes(p2, v.blob, n2)
+            rc = int(s_bind_blob(self.st, i32(index), p2, i32(n2), -1))
+            sys_free(p2)
+        else:
+            rc = int(s_bind_null(self.st, i32(index)))
+        self._check(rc)
+
+    def bind_named(self, name: str, v: Value) -> None:
+        i: int = self.parameter_index(name)
+        if i == 0:
+            raise SqliteError("no parameter named " + name, 25, 25, self.sql)
+        self.bind(i, v)
+
+    # reset, clear and bind all positional parameters (index 1..n)
+    def bind_all(self, params: list[Value]) -> None:
+        s_reset(self.st)
+        s_clear_bindings(self.st)
+        n: int = int(s_bind_parameter_count(self.st))
+        if len(params) != n:
+            raise SqliteError("parameter count mismatch: statement has " + str(n) + ", got " + str(len(params)), 25, 25, self.sql)
+        i: int = 0
+        while i < n:
+            self.bind(i + 1, params[i])
+            i += 1
+
+    def reset(self) -> None:
+        s_reset(self.st)
+
+    # one step: True for a row, False when done; an error is raised and the statement reset
+    def step(self) -> bool:
+        rc: int = int(s_step(self.st))
+        if rc == 100:
+            return True
+        if rc == 101:
+            return False
+        e: SqliteError = _error_from(self.db, rc, self.sql)
+        s_reset(self.st)
+        raise e
+
+    # run to completion, return the number of rows changed
+    def execute(self, params: list[Value]) -> int:
+        self.bind_all(params)
+        while self.step():
+            pass
+        s_reset(self.st)
+        return int(s_changes(self.db))
+
+    def query(self, params: list[Value]) -> Rows:
+        self.bind_all(params)
+        return Rows(self)
+
+    def finalize(self) -> None:
+        if self.live:
+            self.live = False
+            s_finalize(self.st)
+
+    # ---- current row (valid after step() returned True) ----
+    def column_type(self, i: int) -> int:
+        return int(s_column_type(self.st, i32(i)))
+
+    def is_null(self, i: int) -> bool:
+        return int(s_column_type(self.st, i32(i))) == 5
+
+    def get_int(self, i: int) -> int:
+        return s_column_int64(self.st, i32(i))
+
+    def get_text(self, i: int) -> str:
+        p: int = s_column_text(self.st, i32(i))
+        n: int = int(s_column_bytes(self.st, i32(i)))
+        if p == 0:
+            return ""
+        b: list[u8] = _get_bytes(p, n)
+        return b.decode_utf8()
+
+    def get_blob(self, i: int) -> list[u8]:
+        p: int = s_column_blob(self.st, i32(i))
+        n: int = int(s_column_bytes(self.st, i32(i)))
+        if p == 0:
+            b0: list[u8] = []
+            return b0
+        return _get_bytes(p, n)
+
+    # bit pattern of the double in a REAL column (an INTEGER column is converted, as SQLite does)
+    def get_real_bits(self, i: int) -> int:
+        if int(s_column_type(self.st, i32(i))) == 2:
+            return _column_real(self.st, i)
+        return int_to_real_bits(s_column_int64(self.st, i32(i)))
+
+    def get_real(self, i: int) -> float:
+        return value_float(real_bits(self.get_real_bits(i)))
+
+    def get_value(self, i: int) -> Value:
+        t: int = int(s_column_type(self.st, i32(i)))
+        if t == 1:
+            return integer(s_column_int64(self.st, i32(i)))
+        if t == 2:
+            return real_bits(_column_real(self.st, i))
+        if t == 3:
+            return text(self.get_text(i))
+        if t == 4:
+            return blob(self.get_blob(i))
+        return null()
+
+    def get_row(self) -> list[Value]:
+        out: list[Value] = []
+        n: int = int(s_column_count(self.st))
+        i: int = 0
+        while i < n:
+            out.append(self.get_value(i))
+            i += 1
+        return out
+
+class Rows:
+    def __init__(self, stmt: Statement):
+        self.stmt: Statement = stmt
+
+    # advance; False after the last row (the statement is then reset and may be queried again)
+    def next(self) -> bool:
+        if self.stmt.step():
+            return True
+        s_reset(self.stmt.st)
+        return False
+
+    def close(self) -> None:
+        s_reset(self.stmt.st)
+
+    def get_int(self, i: int) -> int:
+        return self.stmt.get_int(i)
+
+    def get_text(self, i: int) -> str:
+        return self.stmt.get_text(i)
+
+    def get_blob(self, i: int) -> list[u8]:
+        return self.stmt.get_blob(i)
+
+    def get_real_bits(self, i: int) -> int:
+        return self.stmt.get_real_bits(i)
+
+    def get_real(self, i: int) -> float:
+        return self.stmt.get_real(i)
+
+    def get_value(self, i: int) -> Value:
+        return self.stmt.get_value(i)
+
+    def get_row(self) -> list[Value]:
+        return self.stmt.get_row()
+
+    def is_null(self, i: int) -> bool:
+        return self.stmt.is_null(i)
+
+    def column_type(self, i: int) -> int:
+        return self.stmt.column_type(i)
+
+    def column_count(self) -> int:
+        return self.stmt.column_count()
+
+    def column_name(self, i: int) -> str:
+        return self.stmt.column_name(i)
+
+# ---- Connection --------------------------------------------------------------------------
+
+class Connection:
+    def __init__(self, db: int, path: str):
+        self.db: int = db
+        self.path: str = path
+        self.open: bool = True
+
+    def close(self) -> None:
+        if self.open:
+            self.open = False
+            s_close_v2(self.db)
+
+    def _check(self, rc: int, sql: str) -> None:
+        if rc != 0:
+            raise _error_from(self.db, rc, sql)
+
+    def prepare(self, sql: str) -> Statement:
+        p: int = _cstr(sql)
+        out: int = sys_alloc(16)
+        rc: int = int(s_prepare_v2(self.db, p, i32(-1), out, 0))
+        st: int = mem.read_i64(out)
+        sys_free(out)
+        sys_free(p)
+        if rc != 0:
+            raise _error_from(self.db, rc, sql)
+        if st == 0:
+            raise SqliteError("no statement: the SQL text is empty", 21, 21, sql)
+        return Statement(self.db, st, sql)
+
+    # run one statement, discard its rows, return the number of rows changed
+    def execute(self, sql: str, params: list[Value]) -> int:
+        stmt: Statement = self.prepare(sql)
+        try:
+            n: int = stmt.execute(params)
+            stmt.finalize()
+            return n
+        except SqliteError as e:
+            stmt.finalize()
+            raise e
+
+    # run any number of statements separated by ';' (no parameters)
+    def execute_batch(self, sql: str) -> None:
+        p: int = _cstr(sql)
+        out: int = sys_alloc(16)
+        tail: int = sys_alloc(16)
+        cur: int = p
+        failed: bool = False
+        err: SqliteError = SqliteError("", 0, 0, sql)
+        while True:
+            rc: int = int(s_prepare_v2(self.db, cur, i32(-1), out, tail))
+            if rc != 0:
+                err = _error_from(self.db, rc, sql)
+                failed = True
+                break
+            st: int = mem.read_i64(out)
+            cur = mem.read_i64(tail)
+            if st != 0:
+                r2: int = int(s_step(st))
+                while r2 == 100:
+                    r2 = int(s_step(st))
+                if r2 != 101:
+                    err = _error_from(self.db, r2, sql)
+                    failed = True
+                s_finalize(st)
+                if failed:
+                    break
+            if mem.read_u8(cur) == 0:
+                break
+        sys_free(tail)
+        sys_free(out)
+        sys_free(p)
+        if failed:
+            raise err
+
+    # all rows of a query
+    def query_all(self, sql: str, params: list[Value]) -> list[list[Value]]:
+        stmt: Statement = self.prepare(sql)
+        out: list[list[Value]] = []
+        try:
+            stmt.bind_all(params)
+            while stmt.step():
+                out.append(stmt.get_row())
+            stmt.finalize()
+        except SqliteError as e:
+            stmt.finalize()
+            raise e
+        return out
+
+    # the first row, or an empty list when the query returns none
+    def query_row(self, sql: str, params: list[Value]) -> list[Value]:
+        stmt: Statement = self.prepare(sql)
+        row: list[Value] = []
+        try:
+            stmt.bind_all(params)
+            if stmt.step():
+                row = stmt.get_row()
+            stmt.finalize()
+        except SqliteError as e:
+            stmt.finalize()
+            raise e
+        return row
+
+    def scalar_int(self, sql: str, params: list[Value], default: int) -> int:
+        row: list[Value] = self.query_row(sql, params)
+        if len(row) == 0 or row[0].kind != 1:
+            return default
+        return row[0].i
+
+    def scalar_text(self, sql: str, params: list[Value], default: str) -> str:
+        row: list[Value] = self.query_row(sql, params)
+        if len(row) == 0 or row[0].kind != 3:
+            return default
+        return row[0].text
+
+    def last_insert_rowid(self) -> int:
+        return s_last_insert_rowid(self.db)
+
+    def changes(self) -> int:
+        return int(s_changes(self.db))
+
+    def total_changes(self) -> int:
+        return int(s_total_changes(self.db))
+
+    def in_transaction(self) -> bool:
+        return int(s_get_autocommit(self.db)) == 0
+
+    def busy_timeout(self, ms: int) -> None:
+        self._check(int(s_busy_timeout(self.db, i32(ms))), "")
+
+    def interrupt(self) -> None:
+        s_interrupt(self.db)
+
+    def begin(self) -> None:
+        self.execute_batch("BEGIN")
+
+    def begin_immediate(self) -> None:
+        self.execute_batch("BEGIN IMMEDIATE")
+
+    def begin_exclusive(self) -> None:
+        self.execute_batch("BEGIN EXCLUSIVE")
+
+    def commit(self) -> None:
+        self.execute_batch("COMMIT")
+
+    def rollback(self) -> None:
+        self.execute_batch("ROLLBACK")
+
+    def savepoint(self, name: str) -> None:
+        self.execute_batch("SAVEPOINT " + quote_ident(name))
+
+    def release(self, name: str) -> None:
+        self.execute_batch("RELEASE " + quote_ident(name))
+
+    def rollback_to(self, name: str) -> None:
+        self.execute_batch("ROLLBACK TO " + quote_ident(name))
+
+    # PRAGMA name  -> rows
+    def pragma_get(self, name: str) -> list[list[Value]]:
+        _check_pragma_name(name)
+        empty: list[Value] = []
+        return self.query_all("PRAGMA " + name, empty)
+
+    # PRAGMA name = value ; value is a number, a bare word or an already quoted literal
+    def pragma_set(self, name: str, value: str) -> list[list[Value]]:
+        _check_pragma_name(name)
+        _check_pragma_value(value)
+        empty: list[Value] = []
+        return self.query_all("PRAGMA " + name + " = " + value, empty)
+
+    def table_exists(self, name: str) -> bool:
+        return self.scalar_int("SELECT count(*) FROM sqlite_master WHERE type IN ('table','view') AND name = ?", [text(name)], 0) > 0
+
+    def column_exists(self, table: str, column: str) -> bool:
+        rows: list[list[Value]] = self.query_all("PRAGMA table_info(" + quote_ident(table) + ")", [])
+        for r in rows:
+            if r[1].text == column:
+                return True
+        return False
+
+    # a consistent copy of the database in a new file, through the online backup API
+    def backup_to(self, path: str) -> None:
+        dst: Connection = open(path)
+        try:
+            n: int = _backup(self, dst)
+            dst.close()
+        except SqliteError as e:
+            dst.close()
+            raise e
+
+    # VACUUM INTO: a compacted copy; refuses to run inside a transaction
+    def vacuum_into(self, path: str) -> None:
+        self.execute_batch("VACUUM INTO " + quote_literal(path))
+
+    # WAL checkpoint: mode 0 PASSIVE, 1 FULL, 2 RESTART, 3 TRUNCATE
+    def wal_checkpoint(self, mode: int) -> None:
+        self._check(int(s_wal_checkpoint_v2(self.db, 0, i32(mode), 0, 0)), "wal_checkpoint")
+
+    # the whole main database as bytes (what the file would hold)
+    def serialize(self) -> list[u8]:
+        sz: int = sys_alloc(16)
+        nm: int = _cstr("main")
+        p: int = s_serialize(self.db, nm, sz, u32(0))
+        n: int = mem.read_i64(sz)
+        out: list[u8] = []
+        if p != 0:
+            out = _get_bytes(p, n)
+            s_free(p)
+        sys_free(nm)
+        sys_free(sz)
+        return out
+
+def _backup(src: Connection, dst: Connection) -> int:
+    nm: int = _cstr("main")
+    b: int = s_backup_init(dst.db, nm, src.db, nm)
+    if b == 0:
+        sys_free(nm)
+        raise _error_from(dst.db, int(s_errcode(dst.db)), "backup")
+    rc: int = int(s_backup_step(b, i32(-1)))
+    total: int = int(s_backup_pagecount(b))
+    rc2: int = int(s_backup_finish(b))
+    sys_free(nm)
+    if rc != 101:
+        raise _error_from(dst.db, rc, "backup")
+    if rc2 != 0:
+        raise _error_from(dst.db, rc2, "backup")
+    return total
+
+# ---- quoting -----------------------------------------------------------------------------
+
+def quote_ident(name: str) -> str:
+    return "\"" + name.replace("\"", "\"\"") + "\""
+
+def quote_literal(s: str) -> str:
+    return "'" + s.replace("'", "''") + "'"
+
+def _check_pragma_name(name: str) -> None:
+    if len(name) == 0:
+        raise SqliteError("empty pragma name", 21, 21, name)
+    for ch in name:
+        ok: bool = (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_" or ch == "."
+        if not ok:
+            raise SqliteError("invalid pragma name: " + name, 21, 21, name)
+
+def _check_pragma_value(value: str) -> None:
+    if len(value) == 0:
+        raise SqliteError("empty pragma value", 21, 21, value)
+    if value[0] == "'":
+        if len(value) < 2 or value[len(value) - 1] != "'":
+            raise SqliteError("invalid pragma value: " + value, 21, 21, value)
+        return
+    for ch in value:
+        ok: bool = (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9") or ch == "_" or ch == "-" or ch == "+" or ch == "."
+        if not ok:
+            raise SqliteError("invalid pragma value: " + value, 21, 21, value)
+
+# ---- opening -----------------------------------------------------------------------------
+
+def open_with(path: str, flags: int) -> Connection:
+    real_selftest()
+    p: int = _cstr(path)
+    out: int = sys_alloc(16)
+    rc: int = int(s_open_v2(p, out, i32(flags), 0))
+    db: int = mem.read_i64(out)
+    sys_free(out)
+    sys_free(p)
+    if rc != 0:
+        err: SqliteError = SqliteError("unable to open database", rc & 255, rc, "")
+        if db != 0:
+            err = _error_from(db, rc, "")
+            s_close_v2(db)
+        else:
+            err = _error_from_code(rc, "")
+        raise err
+    s_extended_result_codes(db, i32(1))
+    return Connection(db, path)
+
+def open(path: str) -> Connection:
+    return open_with(path, OPEN_DEFAULT)
+
+def open_memory() -> Connection:
+    return open_with(":memory:", OPEN_DEFAULT)
+
+def open_readonly(path: str) -> Connection:
+    return open_with(path, 1 + 64 + 32768)
+
+def library_version() -> str:
+    return _read_cstr(s_libversion())
+
+def library_version_number() -> int:
+    return int(s_libversion_number())
+
+def source_id() -> str:
+    return _read_cstr(s_sourceid())
+
+def system_layer() -> str:
+    return SYS_NAME
