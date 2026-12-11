@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "tigr-sqlite",
   "description": "SQLite binding for Tigr over the system SQLite library (winsqlite3.dll, sqlite3.dll, libsqlite3.so.0): open, prepare, bind, step, columns, transactions, pragmas, errors with codes, busy timeout, backup, VACUUM INTO, serialize.",
   "latest": "",
