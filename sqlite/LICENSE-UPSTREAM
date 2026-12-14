@@ -18,7 +18,7 @@ archive) reads:
 
 Projects whose design this module follows, and which its tests run as the reference. No code of
 either is copied or translated into the module; they are dependencies of the test programs under
-tests/diff and tests/bench only (the Rust and Go programs there), kept for their licences below.
+tests/diff and tests/benchmarks only (the Rust and Go programs there), kept for their licences below.
 
 rusqlite 0.44.0 (https://github.com/rusqlite/rusqlite), MIT. LICENSE of the crate, as read from the
 crate source:

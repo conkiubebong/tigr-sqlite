@@ -4,7 +4,7 @@
 #   -Linux     also build the Tigr runner for linux-x64 and run it in WSL (distro Debian)
 # Without -Regen only the Tigr runner is built and run; it is compared with the committed golden
 # files, so the test needs neither cargo nor go. Exit status 0 when every comparison passes.
-param([switch]$Regen, [switch]$Linux, [string[]]$Scenarios = @('scenario', 'router_store'), [string]$Daomai = 'e:\github\Tigr\work\release\v0.2.4\payload\daomai.exe')
+param([switch]$Regen, [switch]$Linux, [string[]]$Scenarios = @('scenario', 'router_store'), [string]$Daomai = 'daomai')
 $ErrorActionPreference = 'Continue'
 $here = $PSScriptRoot
 $root = Split-Path -Parent (Split-Path -Parent $here)

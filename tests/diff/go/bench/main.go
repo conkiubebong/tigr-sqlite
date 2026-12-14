@@ -1,4 +1,4 @@
-// Same operations as tests/bench/bench.tg, over database/sql + modernc.org/sqlite.
+// Same operations as tests/benchmarks/bench.tg, over database/sql + modernc.org/sqlite.
 // Prints "<phase> <ops> <microseconds> <checksum>".
 package main
 

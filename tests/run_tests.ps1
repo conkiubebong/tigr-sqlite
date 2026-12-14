@@ -4,7 +4,7 @@
 #                                committed golden outputs (needs neither cargo nor go)
 # Usage:  powershell -NoProfile -ExecutionPolicy Bypass -File tests/run_tests.ps1 [-Linux] [-Daomai <path>]
 # Exit status 0 when everything passes.
-param([switch]$Linux, [string]$Daomai = 'e:\github\Tigr\work\release\v0.2.4\payload\daomai.exe')
+param([switch]$Linux, [string]$Daomai = 'daomai')
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 $work = Join-Path $env:TEMP 'tigr_sqlite_tests'

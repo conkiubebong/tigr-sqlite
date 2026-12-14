@@ -1,4 +1,4 @@
-// Same operations as tests/bench/bench.tg, over rusqlite. Prints "<phase> <ops> <microseconds> <checksum>".
+// Same operations as tests/benchmarks/bench.tg, over rusqlite. Prints "<phase> <ops> <microseconds> <checksum>".
 use rusqlite::{params, Connection};
 use std::time::Instant;
 

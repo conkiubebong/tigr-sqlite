@@ -1,8 +1,8 @@
-# tests/bench/bench.tg - throughput of tigr-sqlite: bulk inserts in one transaction, point selects by
+# tests/benchmarks/bench.tg - throughput of tigr-sqlite: bulk inserts in one transaction, point selects by
 # rowid and by an indexed text key, autocommit inserts (WAL, synchronous NORMAL), a full scan.
 # The Rust (rusqlite) and Go (modernc.org/sqlite) programs next to it run the same operations.
 #
-#   daomai run tests/bench/bench.tg                      (a build is faster: daomai build)
+#   daomai run tests/benchmarks/bench.tg                      (a build is faster: daomai build)
 # Prints one line per phase: "<phase> <operations> <microseconds> <checksum>". The checksum is the
 # same in all three languages.
 import sqlite
