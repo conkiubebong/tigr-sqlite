@@ -18,7 +18,7 @@ import (
 )
 
 // Recording wrapper around the modernc driver: every statement the store sends is appended to
-// $REC_OUT in the scenario protocol of tigr-sqlite tests/diff.
+// $REC_OUT in the scenario protocol of tigr_sqlite tests/diff.
 var recDriverName = "sqlite-rec"
 
 var (

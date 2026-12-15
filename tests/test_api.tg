@@ -1,4 +1,4 @@
-# tests/test_api.tg - behaviour of the public API of tigr-sqlite that the differential scenarios do
+# tests/test_api.tg - behaviour of the public API of tigr_sqlite that the differential scenarios do
 # not reach: statements and parameters, named parameters, error fields, transactions, pragma
 # helpers, backup, serialize, VACUUM INTO, read-only URI opens, persistence, closing.
 #
@@ -337,7 +337,7 @@ def test_busy() -> None:
     b.close()
 
 def main() -> None:
-    print("tigr-sqlite " + sqlite.system_layer() + " SQLite " + sqlite.library_version())
+    print("tigr_sqlite " + sqlite.system_layer() + " SQLite " + sqlite.library_version())
     test_basics()
     test_statement()
     test_values()

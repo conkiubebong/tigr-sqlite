@@ -219,7 +219,7 @@ def _real_value() -> int:
 # bind the double with bit pattern `bits` (the path of sqlite3_bind_double: NaN becomes NULL)
 def _bind_real(st: int, i: int, bits: int) -> int:
     if _RS[1] == 2:
-        raise SqliteError("REAL values cannot be bound: the value layout of this SQLite build is not the one tigr-sqlite expects", 21, 21, "")
+        raise SqliteError("REAL values cannot be bound: the value layout of this SQLite build is not the one tigr_sqlite expects", 21, 21, "")
     v: int = _real_value()
     mem.write_i64(v, bits)
     return int(s_bind_value(st, i32(i), v))
@@ -228,7 +228,7 @@ def _bind_real(st: int, i: int, bits: int) -> int:
 # keeps as an integer is converted)
 def _column_real(st: int, i: int) -> int:
     if _RS[1] == 2:
-        raise SqliteError("REAL values cannot be read: the value layout of this SQLite build is not the one tigr-sqlite expects", 21, 21, "")
+        raise SqliteError("REAL values cannot be read: the value layout of this SQLite build is not the one tigr_sqlite expects", 21, 21, "")
     q: int = s_column_value(st, i32(i))
     flags: int = mem.read_u16(q + _RS[2])
     if (flags & 8) != 0:

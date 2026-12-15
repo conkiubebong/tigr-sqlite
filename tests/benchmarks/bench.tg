@@ -1,4 +1,4 @@
-# tests/benchmarks/bench.tg - throughput of tigr-sqlite: bulk inserts in one transaction, point selects by
+# tests/benchmarks/bench.tg - throughput of tigr_sqlite: bulk inserts in one transaction, point selects by
 # rowid and by an indexed text key, autocommit inserts (WAL, synchronous NORMAL), a full scan.
 # The Rust (rusqlite) and Go (modernc.org/sqlite) programs next to it run the same operations.
 #

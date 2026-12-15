@@ -1,4 +1,4 @@
-# tests/diff/runner.tg - runs a scenario file (see tests/diff/PROTOCOL.md) against tigr-sqlite and
+# tests/diff/runner.tg - runs a scenario file (see tests/diff/PROTOCOL.md) against tigr_sqlite and
 # prints the canonical result stream. The Rust (rusqlite) and Go (modernc.org/sqlite) runners in
 # tests/diff/rust and tests/diff/go print the same stream for the same scenario.
 #
