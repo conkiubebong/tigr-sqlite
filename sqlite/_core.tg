@@ -318,7 +318,13 @@ def text(s: str) -> Value:
 
 # A BLOB value.
 def blob(data: list[u8]) -> Value:
-    return Value(4, 0, "", data)
+    # The caller owns `data`; copy it before storing it in the returned Value.
+    # Returning the borrowed list directly is rejected by the ownership checker
+    # and would also let a later caller mutation change a bound value.
+    copied: list[u8] = []
+    for x in data:
+        copied.append(x)
+    return Value(4, 0, "", copied)
 
 # a BLOB from byte values given as ints (each 0..255)
 def blob_of(items: list[int]) -> Value:
@@ -495,7 +501,12 @@ class Statement:
     # Reset, bind params (their count must match) and return a Rows cursor.
     def query(self, params: list[Value]) -> Rows:
         self.bind_all(params)
-        return Rows(self)
+        # Transfer the native statement handle to a fresh owner. Passing
+        # `self` directly makes the method receiver borrowed while Rows stores
+        # it, which is an invalid escaping move in the native checker.
+        stmt: Statement = Statement(self.db, self.st, self.sql)
+        self.live = False
+        return Rows(stmt)
 
     # Release the statement; safe to call twice.
     def finalize(self) -> None:
@@ -675,14 +686,13 @@ class Connection:
         out: int = sys_alloc(16)
         tail: int = sys_alloc(16)
         cur: int = p
-        failed: bool = False
-        err: SqliteError = SqliteError("", 0, 0, sql)
         while True:
             rc: int = int(s_prepare_v2(self.db, cur, i32(-1), out, tail))
             if rc != 0:
-                err = _error_from(self.db, rc, sql)
-                failed = True
-                break
+                sys_free(tail)
+                sys_free(out)
+                sys_free(p)
+                raise _error_from(self.db, rc, sql)
             st: int = mem.read_i64(out)
             cur = mem.read_i64(tail)
             if st != 0:
@@ -690,45 +700,35 @@ class Connection:
                 while r2 == 100:
                     r2 = int(s_step(st))
                 if r2 != 101:
-                    err = _error_from(self.db, r2, sql)
-                    failed = True
+                    s_finalize(st)
+                    sys_free(tail)
+                    sys_free(out)
+                    sys_free(p)
+                    raise _error_from(self.db, r2, sql)
                 s_finalize(st)
-                if failed:
-                    break
             if mem.read_u8(cur) == 0:
                 break
         sys_free(tail)
         sys_free(out)
         sys_free(p)
-        if failed:
-            raise err
-
     # all rows of a query
     def query_all(self, sql: str, params: list[Value]) -> list[list[Value]]:
         stmt: Statement = self.prepare(sql)
         out: list[list[Value]] = []
-        try:
-            stmt.bind_all(params)
-            while stmt.step():
-                out.append(stmt.get_row())
-            stmt.finalize()
-        except SqliteError as e:
-            stmt.finalize()
-            raise e
+        stmt.bind_all(params)
+        while stmt.step():
+            out.append(stmt.get_row())
+        stmt.finalize()
         return out
 
     # the first row, or an empty list when the query returns none
     def query_row(self, sql: str, params: list[Value]) -> list[Value]:
         stmt: Statement = self.prepare(sql)
         row: list[Value] = []
-        try:
-            stmt.bind_all(params)
-            if stmt.step():
-                row = stmt.get_row()
-            stmt.finalize()
-        except SqliteError as e:
-            stmt.finalize()
-            raise e
+        stmt.bind_all(params)
+        if stmt.step():
+            row = stmt.get_row()
+        stmt.finalize()
         return row
 
     # First column of the first row as an integer, or default when there is no row or the value is not an INTEGER.
@@ -918,11 +918,11 @@ def open_with(path: str, flags: int) -> Connection:
     if rc != 0:
         err: SqliteError = SqliteError("unable to open database", rc & 255, rc, "")
         if db != 0:
-            err = _error_from(db, rc, "")
+            error: SqliteError = _error_from(db, rc, "")
             s_close_v2(db)
+            raise error
         else:
-            err = _error_from_code(rc, "")
-        raise err
+            raise _error_from_code(rc, "")
     s_extended_result_codes(db, i32(1))
     return Connection(db, path)
 
