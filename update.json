@@ -4,8 +4,17 @@
   "summary": "SQLite3 bindings over the system library (winsqlite3.dll, libsqlite3.so.0): prepared statements, transactions, pragmas, busy timeout, backup, VACUUM INTO.",
   "domain": "database",
   "use_when": "Use it for persistent embedded SQL storage; use tigr_minidb for a tiny in-memory SQL subset.",
-  "keywords": ["sqlite", "sqlite3", "sql", "database", "prepared statement", "transaction", "pragma", "embedded"],
-  "latest": "v0.2.0",
+  "keywords": [
+    "sqlite",
+    "sqlite3",
+    "sql",
+    "database",
+    "prepared statement",
+    "transaction",
+    "pragma",
+    "embedded"
+  ],
+  "latest": "v0.2.1",
   "versions": {
     "v0.1.0": {
       "url": "https://github.com/conkiubebong/tigr-sqlite/releases/download/v0.1.0/tigr-sqlite-v0.1.0.zip",
@@ -14,6 +23,12 @@
     "v0.2.0": {
       "url": "https://github.com/conkiubebong/tigr_sqlite/releases/download/v0.2.0/tigr_sqlite-v0.2.0.zip",
       "sha256": "acb37b6f92d60837771c7dd49d984e32bb4abbc6aa14cc88d2dd9bfc5cd286dd",
+      "date": "2026-12-15",
+      "dependencies": {}
+    },
+    "v0.2.1": {
+      "url": "https://github.com/conkiubebong/tigr_sqlite/releases/download/v0.2.1/tigr_sqlite-v0.2.1.zip",
+      "sha256": "f802455f20a4d5c8d72e102b220b8e49bb76b49a92b0428862c2f648d5b2ae5d",
       "date": "2026-12-15",
       "dependencies": {}
     }
