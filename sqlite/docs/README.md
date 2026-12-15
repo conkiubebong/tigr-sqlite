@@ -1,4 +1,4 @@
-# tigr-sqlite documentation
+# tigr_sqlite documentation
 
 SQLite for Tigr, as a binding to an SQLite library on the machine. The module contains no SQLite code.
 

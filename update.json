@@ -1,17 +1,15 @@
 {
-    "name":  "tigr-sqlite",
-    "description":  "SQLite binding for Tigr over the system SQLite library (winsqlite3.dll, sqlite3.dll, libsqlite3.so.0): open, prepare, bind, step, columns, transactions, pragmas, errors with codes, busy timeout, backup, VACUUM INTO, serialize.",
-    "latest":  "v0.1.0",
-    "versions":  {
-                     "v0.1.0":  {
-                                    "url":  "https://github.com/conkiubebong/tigr-sqlite/releases/download/v0.1.0/tigr-sqlite-v0.1.0.zip",
-                                    "sha256":  "06bee51f9bb6518f1d51e1c2b311f056850db9e3873d908859bb693d4886cec9"
-                                }
-                 },
-    "imports":  [
-                    "sqlite"
-                ],
-    "verified_targets":  [
-
-                         ]
+  "name": "tigr_sqlite",
+  "description": "SQLite binding for Tigr over the system SQLite library (winsqlite3.dll, sqlite3.dll, libsqlite3.so.0): open, prepare, bind, step, columns, transactions, pragmas, errors with codes, busy timeout, backup, VACUUM INTO, serialize.",
+  "latest": "v0.1.0",
+  "versions": {
+    "v0.1.0": {
+      "url": "https://github.com/conkiubebong/tigr-sqlite/releases/download/v0.1.0/tigr-sqlite-v0.1.0.zip",
+      "sha256": "06bee51f9bb6518f1d51e1c2b311f056850db9e3873d908859bb693d4886cec9"
+    }
+  },
+  "imports": [
+    "sqlite"
+  ],
+  "verified_targets": []
 }

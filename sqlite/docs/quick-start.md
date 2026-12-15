@@ -3,7 +3,7 @@
 ## Install
 
 ```
-daomai install tigr-sqlite
+daomai install tigr_sqlite
 ```
 
 On Linux, first add the `sqlite_sys.tg` file described in [platforms](platforms.md).

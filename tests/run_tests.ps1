@@ -1,4 +1,4 @@
-# Runs every test of tigr-sqlite from a clean checkout:
+# Runs every test of tigr_sqlite from a clean checkout:
 #   1. tests/test_api.tg     API behaviour (Windows native build; with -Linux also a linux-x64 build run in WSL)
 #   2. tests/diff/run_diff.ps1   differential scenarios against rusqlite and modernc.org/sqlite, from the
 #                                committed golden outputs (needs neither cargo nor go)

@@ -1,4 +1,4 @@
-# Runs the three benchmark programs (tigr-sqlite, rusqlite, modernc.org/sqlite) and prints a table of
+# Runs the three benchmark programs (tigr_sqlite, rusqlite, modernc.org/sqlite) and prints a table of
 # operations per second, best of -Runs runs, on Windows and (-Linux) linux-x64 in WSL.
 # Every program runs the same operations on a fresh database file in a fresh directory.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests/benchmarks/run_bench.ps1 [-Runs 3] [-Linux]

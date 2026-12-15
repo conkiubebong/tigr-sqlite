@@ -1,6 +1,6 @@
 # Module map
 
-Distribution `tigr-sqlite`, imports `sqlite` and `sqlite_sys`.
+Distribution `tigr_sqlite`, imports `sqlite` and `sqlite_sys`.
 
 ## Capabilities
 

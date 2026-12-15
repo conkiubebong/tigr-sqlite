@@ -1,11 +1,11 @@
-# tigr-sqlite
+# tigr_sqlite
 
 SQLite3 bindings for Tigr over the system library (`winsqlite3.dll`, `libsqlite3.so.0`). Open databases, execute SQL, use prepared statements, bind parameters, iterate rows, manage transactions, run pragmas, back up and serialize. Tested on Windows x64 and Linux x64.
 
 ## Install
 
 ```
-daomai install tigr-sqlite
+daomai install tigr_sqlite
 ```
 
 A Windows program needs nothing else. A Linux program needs one extra file next to its entry file: see [platforms](sqlite/docs/platforms.md).

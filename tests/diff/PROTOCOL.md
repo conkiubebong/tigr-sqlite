@@ -1,7 +1,7 @@
 # Scenario protocol (tests/diff)
 
 A scenario is a UTF-8 text file with one command per line. Blank lines and lines that start with `#`
-are ignored. Three programs read it and print the same result stream: `runner.tg` (tigr-sqlite),
+are ignored. Three programs read it and print the same result stream: `runner.tg` (tigr_sqlite),
 `rust/` (rusqlite) and `go/` (database/sql + modernc.org/sqlite). Each runs in a fresh working
 directory that holds one file, `notadb.bin`, 350 bytes of text. A path in `OPEN` is relative to it.
 

@@ -1,4 +1,4 @@
-# Differential test: runs scenario.txt through tigr-sqlite (Windows native build), rusqlite and
+# Differential test: runs scenario.txt through tigr_sqlite (Windows native build), rusqlite and
 # modernc.org/sqlite, and compares the three result streams.
 #   -Regen     rebuild the Rust and Go runners and rewrite tests/diff/expected/{rusqlite,modernc}.out
 #   -Linux     also build the Tigr runner for linux-x64 and run it in WSL (distro Debian)
