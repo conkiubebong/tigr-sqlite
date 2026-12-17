@@ -56,9 +56,10 @@ SQLITE_OPEN_NOMUTEX: int = 32768
 SQLITE_OPEN_FULLMUTEX: int = 65536
 SQLITE_OPEN_EXRESCODE: int = 33554432
 
-# the default of open(): read-write, create, file: URIs allowed, no per-connection mutex (a Tigr
-# program has one thread)
-OPEN_DEFAULT: int = 6 + 64 + 32768
+# The default is safe when several Tigr pthread shards open the same database.
+# SQLite's FULLMUTEX protects connection state without changing the router's
+# higher-level single-writer/DataHub policy.
+OPEN_DEFAULT: int = 6 + 64 + 65536
 
 # An SQLite failure: code is the primary result code, extended the extended one (see error_name), message the text of sqlite3_errmsg, sql the statement that failed.
 class SqliteError(Exception):
